@@ -119,18 +119,23 @@ class Worker:
             self.scratch.cleanup()
             self.scratch = None
 
-    def check(self, kind, data):
+    def check(self, kind, data, settings):
         path = CHECKERS[kind]
-        identity = build_id(path)
+        keys = ("WINDOW_GRAPH_CACHE_WORDS", "WINDOW_GRAPH_SNAPSHOT_BYTES") if kind == "graph" else ()
+        options = {key: str(int(settings[key])) for key in keys if key in settings}
+        identity = (build_id(path), tuple(options.items()))
         if (data.get("mode") == "full" or self.binary != identity or
                 self.process is None or self.process.poll() is not None):
             self.close()
-            env = self.env
+            env = dict(self.env)
+            for key in keys:
+                env.pop(key, None)
+            env.update(options)
             if kind == "graph":
                 self.scratch = tempfile.TemporaryDirectory(prefix="graph-work-", dir=self.directory)
                 self.lease = (Path(self.scratch.name) / ".window-cache-lease").open("xb")
                 fcntl.flock(self.lease, fcntl.LOCK_EX)
-                env = dict(env, TMPDIR=self.scratch.name)
+                env["TMPDIR"] = self.scratch.name
             self.process = subprocess.Popen([path, "--worker"], stdin=subprocess.PIPE,
                                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                             pass_fds=(self.lease.fileno(),) if self.lease else (),
@@ -178,7 +183,7 @@ def serve(directory, fd):
                             worker.close()
                             reply = {"ok": True}
                         else:
-                            reply = worker.check(message["backend"], message["check"])
+                            reply = worker.check(message["backend"], message["check"], message.get("settings", {}))
                     except (OSError, ValueError, KeyError, RuntimeError) as error:
                         reply = {"ok": False, "message": str(error)}
                     try:
@@ -224,6 +229,7 @@ def main():
     graph.add_argument("root", help="root module name")
     graph.add_argument("--search-path", action="append", required=True, type=Path,
                        help="module search directory, in lookup order (repeatable)")
+    graph.add_argument("--cache-words", type=int, help="word budget for resident module inputs")
     graph.add_argument("--full-refresh", action="store_true", help="recheck the whole import graph")
     cmds.add_parser("stop", help="stop the worker and release its memory and snapshots")
     cmds.add_parser("_serve").add_argument("fd", type=int)
@@ -235,7 +241,15 @@ def main():
     if args.command == "stop":
         request(directory, {"stop": True})
         return 0
+    settings = {}
     if args.command == "graph":
+        for key in ("WINDOW_GRAPH_CACHE_WORDS", "WINDOW_GRAPH_SNAPSHOT_BYTES"):
+            if key in os.environ:
+                settings[key] = int(os.environ[key])
+        if args.cache_words is not None:
+            settings["WINDOW_GRAPH_CACHE_WORDS"] = args.cache_words
+        if settings.get("WINDOW_GRAPH_CACHE_WORDS", 1) < 1 or settings.get("WINDOW_GRAPH_SNAPSHOT_BYTES", 0) < 0:
+            parser.error("the graph cache word budget must be positive and its disk limit nonnegative")
         check = {"root": args.root, "searchPath": [str(p.absolute()) for p in args.search_path]}
     else:
         if args.checkpoint_windows is not None and args.checkpoint_windows < 0:
@@ -244,14 +258,16 @@ def main():
         if args.checkpoint_windows is not None:
             check["windows"] = args.checkpoint_windows
     check["mode"] = "full" if args.full_refresh else "auto"
-    reply = request(directory, {"backend": args.command, "check": check})
+    reply = request(directory, {"backend": args.command, "check": check, "settings": settings})
     if not reply["ok"]:
         print(reply["message"], file=sys.stderr)
         return 1
     if args.command == "graph":
         print(f"accepted {reply['root']}")
         for kind in ("checked", "reused"):
-            print(f"{kind} {len(reply[kind])} modules", *reply[kind])
+            count = len(reply[kind])
+            noun = "module" if count == 1 else "modules"
+            print(f"{kind} {count} {noun}", *reply[kind])
         return 0
     print(f"accepted {reply['count']} solution declarations and {reply['challengeCount']} challenge declarations")
     for name in reply["targets"]:

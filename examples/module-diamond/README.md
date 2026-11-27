@@ -3,7 +3,7 @@
 Build the graph checker with the pinned Lean toolchain and run the regression.
 
 ```sh
-lake build window-graph
+make
 python3 test_module_graph.py
 ```
 
@@ -14,7 +14,15 @@ checks that branch and the join again. It reuses the base and the right
 branch's kernel checks. It also tests changes to the base, a removed
 import, and missing or corrupted private module parts.
 
-For an existing build, use `.lake/build/bin/window-graph --worker` with
+For an existing compiled diamond, the public client takes its root and search directory.
+
+```sh
+./window-cache graph Diamond.Join --search-path /path/to/compiled/modules
+./window-cache graph Diamond.Join --search-path /path/to/compiled/modules --full-refresh
+./window-cache stop
+```
+
+The underlying worker exposes `.lake/build/bin/window-graph --worker` with
 one JSON object per input line. Supply the absolute directories containing
 the `.olean` trees, the root module, and the check mode.
 
