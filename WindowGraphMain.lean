@@ -33,45 +33,67 @@ private def safePath (m : ConLeche.Name) : Bool :=
         !s.any (fun c => c == '/' || c == '\\' || c.toNat == 0)
   m != .anonymous && valid m
 
-structure PartCopy where
+structure PartStamp where
   source : FilePath
+  bytes : Nat
+
+structure PartCopy extends PartStamp where
   contents : FilePath
 
 structure ModuleCopy where
   directory : FilePath
   parts : List (Option PartCopy)
 
+structure ModuleStamp where
+  name : ConLeche.Name
+  directory : FilePath
+  parts : List (Option PartStamp)
+
 abbrev Modules := Std.HashMap ConLeche.Name ModuleCopy
 
 structure Resident where
-  directory : FilePath
   searchPath : ConLeche.Frontend.Olean.SearchPath
-  modules : Modules
+  packed : IO.FS.Handle
+  layout : Array ModuleStamp
   memo : WindowGraph.Cache
 
-private def copyPart (src dest : FilePath) : IO (Option PartCopy) := do
+private abbrev block := 1024 * 1024
+
+private def copyBounded (input output : IO.FS.Handle) (limit : Option Nat) : IO Nat := do
+  let mut size := 0
+  repeat
+    let length := (limit.map (fun cap => min block (cap - size + 1))).getD block
+    let chunk ← input.read length.toUSize
+    if chunk.isEmpty then break
+    size := size + chunk.size
+    if limit.any (size > ·) then throw (IO.userError "module snapshot byte budget exceeded")
+    output.write chunk
+  return size
+
+private def copyPart (src dest : FilePath) (limit : Option Nat) : IO (Option PartCopy) := do
   unless ← src.pathExists do return none
   let real ← IO.FS.realPath src
-  unless (← real.metadata).type == .file do
+  let metadata ← real.metadata
+  unless metadata.type == .file do
     throw (IO.userError s!"expected a regular .olean part: {src}")
+  if limit.any (metadata.byteSize.toNat > ·) then
+    throw (IO.userError "module snapshot byte budget exceeded")
   let input ← IO.FS.Handle.mk real .read
   let output ← IO.FS.Handle.mk dest .write
-  repeat
-    let chunk ← input.read (1024 * 1024)
-    if chunk.isEmpty then break
-    output.write chunk
+  let copied ← copyBounded input output limit
   output.flush
-  return some ⟨real, dest⟩
+  return some { source := real, bytes := copied, contents := dest }
 
 private def requireOk {α ε : Type} [ToString ε] (result : Except ε α) : IO α :=
   match result with
   | .ok value => pure value
   | .error error => throw (IO.userError (toString error))
 
-private def capture (destination : FilePath) (request : Request) : IO Modules := do
+private def capture (destination : FilePath) (request : Request) (budget : Option Nat) : IO Modules := do
   let mut roots : Roots := { path := request.searchPath }
   let mut modules : Modules := {}
   let mut queue := [request.root]
+  let mut remaining := budget
   repeat
     let m :: rest := queue | break
     queue := rest
@@ -81,78 +103,120 @@ private def capture (destination : FilePath) (request : Request) : IO Modules :=
     let loc ← requireOk (← findModule roots m)
     let src ← IO.FS.realPath loc.dir
     IO.FS.createDirAll (modFile destination m "olean").parent.get!
-    let parts ← ["olean", "olean.server", "olean.private"].mapM fun ext =>
-      copyPart (modFile src m ext) (modFile destination m ext)
+    let mut parts := #[]
+    for ext in ["olean", "olean.server", "olean.private"] do
+      let part ← copyPart (modFile src m ext) (modFile destination m ext) remaining
+      remaining := remaining.map (· - (part.map (·.bytes)).getD 0)
+      parts := parts.push part
     let imports ← requireOk (← readImportsAt ⟨destination⟩ m)
-    modules := modules.insert m ⟨src, parts⟩
+    modules := modules.insert m ⟨src, parts.toList⟩
     queue := imports.toList.map (·.module) ++ queue
   return modules
 
-private def sameBytes (a b : FilePath) : IO Bool := do
-  if (← a.metadata).byteSize != (← b.metadata).byteSize then return false
-  let left ← IO.FS.Handle.mk a .read
-  let right ← IO.FS.Handle.mk b .read
-  repeat
-    let x ← left.read (1024 * 1024)
-    let y ← right.read (1024 * 1024)
-    if x != y then return false
-    if x.isEmpty then return true
+/-- Compare a part while advancing the old packed cursor even after a mismatch. -/
+private def comparePart (old : IO.FS.Handle) (stamp : PartStamp) (fresh : Option PartCopy) :
+    IO Bool := do
+  let candidate ← match fresh with
+    | some f =>
+      if f.source == stamp.source && f.bytes == stamp.bytes then
+        some <$> IO.FS.Handle.mk f.contents .read
+      else pure none
+    | none => pure none
+  let mut remaining := stamp.bytes
+  let mut matching := candidate.isSome
+  while remaining > 0 do
+    let bytes ← old.read (min block remaining).toUSize
+    if bytes.isEmpty then throw (IO.userError "truncated resident module snapshot")
+    remaining := remaining - bytes.size
+    if matching then
+      if let some handle := candidate then
+        matching := bytes == (← handle.read bytes.size.toUSize)
+  if matching then
+    if let some handle := candidate then return (← handle.read 1).isEmpty
   return false
 
-private def partSame (a b : Option PartCopy) : IO Bool := do
-  match a, b with
-  | none, none => return true
-  | some x, some y =>
-    if x.source == y.source then sameBytes x.contents y.contents else return false
-  | _, _ => return false
+private def unchanged (previous : Resident) (fresh : Modules) : IO (Std.HashSet ConLeche.Name) := do
+  previous.packed.rewind
+  let mut result : Std.HashSet ConLeche.Name := {}
+  for module in previous.layout do
+    let candidate := fresh[module.name]?.filter (·.directory == module.directory)
+    let parts := (candidate.map (·.parts)).getD []
+    let mut matching := candidate.isSome && parts.length == module.parts.length
+    for (part, index) in module.parts.zipIdx do
+      let current := parts[index]?.join
+      let same ← match part with
+        | none => pure current.isNone
+        | some stamp => comparePart previous.packed stamp current
+      matching := matching && same
+    if matching then result := result.insert module.name
+  return result
 
-private def moduleSame (a b : ModuleCopy) : IO Bool := do
-  if a.directory != b.directory then return false
-  if a.parts.length != b.parts.length then return false
-  for (x, y) in a.parts.zip b.parts do
-    unless ← partSame x y do return false
-  return true
+/-- Keep one unlinked read-only data file. The OS releases it even if the worker
+exits abruptly. Named parts exist only while an active request is staged. -/
+private def pack (nodes : Array Graph.Node) (modules : Modules) :
+    IO (IO.FS.Handle × Array ModuleStamp) := do
+  let (writer, path) ← IO.FS.createTempFile
+  let reader ← try IO.FS.Handle.mk path .read finally IO.FS.removeFile path
+  let mut layout := #[]
+  for (m, _) in nodes do
+    let some frozen := modules[m]? | throw (IO.userError s!"missing snapshot for {m}")
+    let parts ← frozen.parts.mapM fun entry => do
+      let some part := entry | return none
+      let input ← IO.FS.Handle.mk part.contents .read
+      unless (← copyBounded input writer (some part.bytes)) == part.bytes do
+        throw (IO.userError "module snapshot changed during packing")
+      IO.FS.removeFile part.contents
+      return some part.toPartStamp
+    layout := layout.push ⟨m, frozen.directory, parts⟩
+  writer.flush
+  return (reader, layout)
 
-private def unchanged (old : Option Resident) (m : ConLeche.Name) (fresh : ModuleCopy) : IO Bool :=
-  match old.bind (fun s => s.modules[m]?) with
-  | none => pure false
-  | some earlier => moduleSame earlier fresh
-
-private def run (request : Request) (jobs : Nat) (directory : FilePath)
-    (previous : Option Resident) : IO (Lean.Json × Resident) := do
-  IO.FS.createDir directory
-  let modules ← capture directory request
-  let graph ← Graph.graphOf ({ path := [directory] } : Roots) [request.root] jobs
-  let (nodes, roots) ← requireOk (graph.mapError fun e => s!"module graph: {e}")
+/-- Dirtiness only supplies cache candidates. The checked fold still visits every
+node of the freshly validated graph with its current worker input. -/
+private def candidates (nodes : Array Graph.Node) (previous : Resident) (modules : Modules) :
+    IO (Std.HashMap ConLeche.Name WindowGraph.KernelMemo) := do
+  let matching ← unchanged previous modules
   let order := Graph.kahn (Graph.depsOf (Graph.indexOf nodes) nodes)
-  let old := previous.filter fun s => !request.full && s.searchPath == request.searchPath
+  let mut seen : Std.HashSet ConLeche.Name := {}
   let mut dirty : Std.HashSet ConLeche.Name := {}
-  let mut memo : WindowGraph.Cache := {}
-  let mut checked : Array String := #[]
-  let mut reused : Array String := #[]
-  let stderr ← IO.getStderr
+  let mut entries : Std.HashMap ConLeche.Name WindowGraph.KernelMemo := {}
   for position in order do
     let some (m, imports) := nodes[position]? | throw (IO.userError "invalid graph order")
-    let some fresh := modules[m]? | throw (IO.userError s!"missing snapshot for {m}")
-    let invalid ← if imports.any (fun i => dirty.contains i.module) then pure true
-      else not <$> unchanged old m fresh
-    if invalid then dirty := dirty.insert m
-    let cached := if invalid then none else old.bind (fun s => s.memo.lookup m)
-    let verdict ← IO.withStdout stderr <|
-      WindowGraph.checkModuleG (OleanReads.ofPath roots) roots m cached jobs
-    let result ← requireOk (verdict.mapError fun e => s!"module {m}: {e.1}")
-    if result.reused then reused := reused.push (toString m)
-    else checked := checked.push (toString m)
-    memo := memo.remember m result.memo
+    if seen.contains m || imports.any (fun i => !seen.contains i.module) then
+      throw (IO.userError "invalid graph order")
+    if !matching.contains m || imports.any (fun i => dirty.contains i.module) then
+      dirty := dirty.insert m
+    else if let some memo := previous.memo.lookup m then
+      entries := entries.insert m memo
+    seen := seen.insert m
+  unless seen.size == nodes.size do throw (IO.userError "incomplete module graph order")
+  return entries
+
+private def run (request : Request) (jobs : Nat) (budget : Option Nat) (directory : FilePath)
+    (previous : Option Resident) : IO (Lean.Json × Resident) := do
+  IO.FS.createDir directory
+  let modules ← capture directory request budget
+  let graph ← Graph.graphOf ({ path := [directory] } : Roots) [request.root] jobs
+  let (nodes, roots) ← requireOk (graph.mapError fun e => s!"module graph: {e}")
+  let old := previous.filter fun s => !request.full && s.searchPath == request.searchPath
+  let entries ← match old with
+    | none => pure {}
+    | some earlier => candidates nodes earlier modules
+  let stderr ← IO.getStderr
+  let verdict ← IO.withStdout stderr <|
+    WindowGraph.checkAllG (OleanReads.ofPath roots) roots nodes (fun m => entries[m]?) jobs
+  let result ← requireOk (verdict.mapError fun e => s!"module {e.1}: {e.2.1}")
+  let (packed, layout) ← pack nodes modules
   let reply := Lean.Json.mkObj [
     ("ok", Lean.toJson true), ("root", Lean.toJson (toString request.root)),
-    ("checked", Lean.toJson checked), ("reused", Lean.toJson reused)]
-  return (reply, ⟨directory, request.searchPath, modules, memo⟩)
+    ("checked", Lean.toJson (result.checked.map toString)),
+    ("reused", Lean.toJson (result.reused.map toString))]
+  return (reply, ⟨request.searchPath, packed, layout, result.cache⟩)
 
 private def remove (path : FilePath) : IO Unit := do
   if ← path.pathExists then IO.FS.removeDirAll path
 
-private def serve (session : FilePath) (jobs : Nat) : IO UInt32 := do
+private def serve (session : FilePath) (jobs : Nat) (budget : Option Nat) : IO UInt32 := do
   let input ← IO.getStdin
   let output ← IO.getStdout
   let mut resident : Option Resident := none
@@ -166,12 +230,11 @@ private def serve (session : FilePath) (jobs : Nat) : IO UInt32 := do
     resident := none
     let reply ← try
       let request ← IO.ofExcept (Request.parse line)
-      let (reply, current) ← run request jobs directory previous
-      previous.forM (fun s => remove s.directory)
+      let (reply, current) ← run request jobs budget directory previous
+      remove directory
       resident := some current
       pure reply
     catch error =>
-      previous.forM (fun s => remove s.directory)
       remove directory
       pure (Lean.Json.mkObj [("ok", Lean.toJson false), ("message", Lean.toJson (toString error))])
     output.putStrLn reply.compress
@@ -183,7 +246,13 @@ def main (args : List String) : IO UInt32 := do
     IO.eprintln "usage: window-graph --worker  # one JSON request per stdin line"
     return 2
   let jobs := max 1 (((← IO.getEnv "LEAN_NUM_THREADS").bind String.toNat?).getD 1)
-  IO.FS.withTempDir (serve · jobs)
+  let budget ← match ← IO.getEnv "WINDOW_GRAPH_SNAPSHOT_BYTES" with
+    | none => pure none
+    | some raw =>
+      match raw.toNat? with
+      | some cap => pure (some cap)
+      | none => throw (IO.userError "WINDOW_GRAPH_SNAPSHOT_BYTES must be an integer")
+  IO.FS.withTempDir (serve · jobs budget)
 
 end WindowGraphMain
 

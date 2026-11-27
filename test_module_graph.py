@@ -23,10 +23,11 @@ def compile_module(root, module):
 
 
 @contextmanager
-def worker():
+def worker(extra_env=None):
     with TemporaryFile() as log:
+        env = {**os.environ, **(extra_env or {})}
         p = subprocess.Popen([CHECKER, "--worker"], stdin=subprocess.PIPE,
-                             stdout=subprocess.PIPE, stderr=log, text=True)
+                             stdout=subprocess.PIPE, stderr=log, text=True, env=env)
         try:
             def send(search_path, mode="auto"):
                 request = {"searchPath": list(map(str, search_path)), "root": "Diamond.Join",
@@ -69,8 +70,11 @@ def main():
         shutil.copytree(PROJECT / "examples/module-diamond", root)
         for m in MODULES:
             compile_module(root, m)
-        with worker() as send:
+        staging = work / "snapshots"
+        staging.mkdir()
+        with worker({"TMPDIR": str(staging)}) as send:
             verify(send([root]), ALL, set())
+            assert not any(path.is_file() for path in staging.rglob("*"))
             verify(send([root]), set(), ALL)
 
             # Change a proof in one branch while keeping its theorem statement.
@@ -138,8 +142,11 @@ def main():
             empty.mkdir()
             verify(send([empty, root]), smaller, set())
             verify(send([empty, root]), set(), smaller)
+        assert not list(staging.iterdir())
         with worker() as restarted:
             verify(restarted([root]), smaller, set())
+        with worker({"WINDOW_GRAPH_SNAPSHOT_BYTES": "1"}) as limited:
+            rejected(limited([root]), "module snapshot byte budget exceeded")
     print("module graph verified fresh checks, sibling reuse, and invalidation")
 
 

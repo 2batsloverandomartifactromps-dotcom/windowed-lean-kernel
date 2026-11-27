@@ -28,3 +28,10 @@ and reads every module's current checking inputs on each request. Set
 `mode` to `full` to recheck every module. Keep the process open for
 multiple requests. Closing its input releases the in-memory cache and
 private file copies.
+
+Set `TMPDIR` to a private location with enough disk space for the module
+files. On success, the worker packs retained bytes into a single
+unlinked file. The operating system releases it when the worker exits.
+The named staging files are removed after each request. To cap the total
+source bytes accepted per snapshot, set `WINDOW_GRAPH_SNAPSHOT_BYTES`.
+This optional disk cap is independent of the in-memory kernel cache limit.
