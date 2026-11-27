@@ -85,9 +85,12 @@ private def compareBytes (left right : IO.FS.Handle) (count : Nat)
     count leftEOF rightEOF
 
 private def hitMatches (old : Snapshot) (solution plan : FilePath) : IO Bool := do
+  if (← solution.metadata).type != .file then return false
   old.rewind
   for i in [:old.planLengths.size] do
-    let incoming ← IO.FS.Handle.mk (planPath plan i) .read
+    let path := planPath plan i
+    if (← path.metadata).type != .file then return false
+    let incoming ← IO.FS.Handle.mk path .read
     if (← compareBytes old.plans incoming old.planLengths[i]! (rightEOF := true)).isNone then
       return false
   let incoming ← IO.FS.Handle.mk solution .read
@@ -122,15 +125,16 @@ def select (previous : Option Previous) (solution plan : FilePath)
   let nextAnchor := anchorFor sizes windows
   if nextAnchor > sizes.length then throw (IO.userError "checkpoint exceeds the number of windows")
   if let some ⟨old, anchor, _⟩ := previous then
-    if !refresh && anchor == nextAnchor && old.sizes == sizes && (← hitMatches old solution plan) then
-      return .hit
+    if !refresh && anchor == nextAnchor && old.sizes == sizes then
+      if ← hitMatches old solution plan then return .hit
   let next ← snapshot solution plan sizes
   if let some ⟨old, anchor, parserReady⟩ := previous then
     let replay := canReparse sizes anchor
-    if !refresh && anchor > 0 && anchor ≤ nextAnchor && (parserReady || replay) &&
-        (← prefixMatches old next anchor) then
-      if parserReady && (← anchorPlanMatches old next anchor) then return .resume next true
-      if replay then return .resume next false
+    if !refresh && anchor > 0 && anchor ≤ nextAnchor && (parserReady || replay) then
+      if ← prefixMatches old next anchor then
+        if parserReady then
+          if ← anchorPlanMatches old next anchor then return .resume next true
+        if replay then return .resume next false
   return .full next
 
 end WindowInputs

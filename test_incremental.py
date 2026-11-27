@@ -368,6 +368,19 @@ def test_append_without_lf(fixture):
         agrees_with_fresh(fixture, valid, windows=2)
 
 
+def test_shortened_export(fixture):
+    fixture.install(BASE + encode([{"in": 5, "str": {"pre": 0, "str": "trailingWindow"}}]))
+    with worker() as send:
+        successful(send(fixture), anchor=2, reuse=0)
+        # Removing a final name-only window leaves the two earlier plans byte-identical.
+        # A fresh plan directory has no third file for an ineligible hit to read.
+        fixture.plan = fixture.plan.parent / "short-plan"
+        fixture.install(BASE)
+        fixture.claim(1)
+        reply = successful(send(fixture), anchor=1, reuse=0)
+        agrees_with_fresh(fixture, reply)
+
+
 def test_cli(fixture):
     directory = fixture.plan.parent / "session"
     command = [str(ROOT / "window-cache"), "--session-dir", str(directory)]
@@ -410,7 +423,7 @@ def main():
              test_challenge_receipt_size_limit, test_suffix_edit_append_and_error,
              test_prefix_invalidation, test_bad_inputs_and_plan_invalidation,
              test_checkpoint_changes, test_checkpoint_restores_symbol_tables,
-             test_append_without_lf, test_cli]
+             test_append_without_lf, test_shortened_export, test_cli]
     with TemporaryDirectory() as tmp:
         for test in tests:
             test(Fixture(Path(tmp) / test.__name__))
