@@ -128,7 +128,7 @@ private partial def readRows (h : IO.FS.Handle) (remaining line : Nat) (last : B
   if remaining == 0 then return (next, parsed)
   readRows h remaining next last parsed suffix
 
-private def readWindow (h : IO.FS.Handle) (plan : System.FilePath) (w size line : Nat)
+private def readWindow (h : IO.FS.Handle) (readPlan : Nat → IO ByteArray) (w size line : Nat)
     (last : Bool) (st : InputTables) : IO (Nat × InputTables × Array Declaration) := do
   if size == 0 then throw (IO.userError "empty window")
   let (next, parsed) ← readRows h size line last st
@@ -137,7 +137,7 @@ private def readWindow (h : IO.FS.Handle) (plan : System.FilePath) (w size line 
       let pre ← IO.ofExcept (builtinPreludeE.mapError (fun e => toString e.1))
       pure (preparePrelude pre records)
     else pure records
-  let st ← IO.ofExcept (retire parsed (← IO.FS.readBinFile (plan / s!"{w}.plan")))
+  let st ← IO.ofExcept (retire parsed (← readPlan w))
   return (next, st, records)
 
 private structure SolutionAnchor where
@@ -150,10 +150,9 @@ private structure CheckedSolution where
 
 /-- Reconstruct parser state from the matching prefix, then extend its certificate
 with the newly checked windows. The declaration arrays stay local to each window. -/
-private def checkSolution (sol plan : System.FilePath) (workers : Nat)
+private def checkSolution (h : IO.FS.Handle) (readPlan : Nat → IO ByteArray) (workers : Nat)
     (sizes : List Nat) (keep : Option Nat := none) (resume : Option SolutionAnchor := none) :
     IO CheckedSolution := do
-  let h ← IO.FS.Handle.mk sol .read
   let total := sizes.length
   let initial := resume.getD ⟨0, WindowKernel.empty⟩
   let skip := initial.windows
@@ -170,7 +169,7 @@ private def checkSolution (sol plan : System.FilePath) (workers : Nat)
   let mut w := 0
   for size in sizes do
     let start ← IO.monoMsNow
-    let (next, fresh, records) ← readWindow h plan w size line (w+1 == total) st
+    let (next, fresh, records) ← readWindow h readPlan w size line (w+1 == total) st
     st := fresh
     let readAt ← IO.monoMsNow
     readMs := readMs + (readAt - start)
@@ -254,7 +253,6 @@ def verifyBytes (cert : Certified) (bytes : ByteArray) : IO (Receipt.{u} bytes) 
 /-- The private worker keeps one checked prefix, the whole solution's ordered
 environment, and the snapshot from which they were checked. -/
 private structure ResidentSolution where
-  dir : System.FilePath
   input : WindowInputs.Snapshot
   checked : CheckedSolution
 
@@ -280,20 +278,15 @@ private def WorkerRequest.parse (line : String) : Except String WorkerRequest :=
     | .error _ => pure none
   return ⟨challenge, solution, plan, mode == "full", windows⟩
 
-private def removeSnapshot (dir : System.FilePath) : IO Unit := do
-  if ← dir.pathExists then IO.FS.removeDirAll dir
-
-private def removePrevious (previous : Option ResidentSolution) : IO Unit :=
-  previous.forM fun old => removeSnapshot old.dir
-
 /-- Keep byte matching and certificate use inside the worker. The client selects
 either automatic reuse or a full refresh. -/
 private def selectSolution (request : WorkerRequest) (workers : Nat)
-    (previous : Option ResidentSolution) (freshDir : System.FilePath) :
+    (previous : Option ResidentSolution) :
     IO (ResidentSolution × Nat) := do
+  let previous := if request.refresh then none else previous
   let prior := previous.bind fun old =>
     old.checked.anchor.map fun anchor => (old.input, anchor.windows)
-  match ← WindowInputs.select prior request.solution request.plan freshDir
+  match ← WindowInputs.select prior request.solution request.plan
       request.refresh request.windows with
   | .hit =>
     let some old := previous | throw (IO.userError "no checked solution to reuse")
@@ -301,21 +294,21 @@ private def selectSolution (request : WorkerRequest) (workers : Nat)
   | .resume snap =>
     let some old := previous | throw (IO.userError "no checked prefix to resume")
     let some anchor := old.checked.anchor | throw (IO.userError "no checked prefix to resume")
-    removeSnapshot old.dir
     let keep := WindowInputs.anchorFor snap.sizes request.windows
     let reused := anchor.cert.count
-    let checked ← checkSolution snap.solution snap.plan workers snap.sizes (some keep) (some anchor)
-    return (⟨freshDir, snap, checked⟩, reused)
+    snap.rewind
+    let checked ← checkSolution snap.solution snap.readPlan workers snap.sizes (some keep) (some anchor)
+    return (⟨snap, checked⟩, reused)
   | .full snap =>
-    removePrevious previous
     let keep := WindowInputs.anchorFor snap.sizes request.windows
-    let checked ← checkSolution snap.solution snap.plan workers snap.sizes (some keep)
-    return (⟨freshDir, snap, checked⟩, 0)
+    snap.rewind
+    let checked ← checkSolution snap.solution snap.readPlan workers snap.sizes (some keep)
+    return (⟨snap, checked⟩, 0)
 
 private def WorkerRequest.run (request : WorkerRequest) (workers : Nat)
-    (previous : Option ResidentSolution) (freshDir : System.FilePath) :
+    (previous : Option ResidentSolution) :
     IO (Lean.Json × ResidentSolution) := do
-  let (solution, reused) ← selectSolution request workers previous freshDir
+  let (solution, reused) ← selectSolution request workers previous
   let cert := solution.checked.finished
   let receipt ← verifyFinishedBytesWith.{0} cert (← IO.FS.readBinFile request.challenge) false
   let anchorWindows := (solution.checked.anchor.map (·.windows)).getD 0
@@ -327,36 +320,33 @@ private def WorkerRequest.run (request : WorkerRequest) (workers : Nat)
     ("reused", Lean.toJson reused),
     ("anchorWindows", Lean.toJson anchorWindows)], solution)
 
-private def respond (line : String) (workers : Nat) (freshDir : System.FilePath)
+private def respond (line : String) (workers : Nat)
     (state : IO.Ref (Option ResidentSolution)) : IO Lean.Json := do
   let previous ← state.get
   state.set none
-  let oldDir := previous.map (·.dir)
   try
     let request ← IO.ofExcept (WorkerRequest.parse line)
-    let (reply, solution) ← request.run workers previous freshDir
+    let (reply, solution) ← request.run workers previous
     state.set (some solution)
     return reply
   catch error =>
-    oldDir.forM removeSnapshot
-    removeSnapshot freshDir
     return Lean.Json.mkObj [("ok", Lean.toJson false), ("message", Lean.toJson (toString error))]
 
 private partial def workerLoop (input output : IO.FS.Stream) (workers : Nat)
-    (root : System.FilePath) (state : IO.Ref (Option ResidentSolution)) (request : Nat) :
+    (state : IO.Ref (Option ResidentSolution)) :
     IO UInt32 := do
   let line ← input.getLine
   if line.isEmpty then return 0
-  let reply ← respond line workers (root / s!"request-{request}") state
+  let reply ← respond line workers state
   output.putStrLn reply.compress
   output.flush
-  workerLoop input output workers root state (request+1)
+  workerLoop input output workers state
 
 private def worker (workers : Nat) : IO UInt32 := do
   let input ← IO.getStdin
   let output ← IO.getStdout
   let state ← IO.mkRef none
-  IO.FS.withTempDir fun root => workerLoop input output workers root state 0
+  workerLoop input output workers state
 
 def main (args : List String) : IO UInt32 := do
   let workers := max 1 (((← IO.getEnv "LEAN_NUM_THREADS").bind String.toNat?).getD 4)
@@ -364,7 +354,10 @@ def main (args : List String) : IO UInt32 := do
   let [challenge, solution, plan] := args | do
     IO.eprintln "usage: window-check CHALLENGE.ndjson SOLUTION.ndjson PLAN_DIR"
     return 2
-  let cert := (← checkSolution solution plan workers (← WindowInputs.readSizes plan)).finished
+  let sizes ← WindowInputs.readSizes plan
+  let input ← IO.FS.Handle.mk solution .read
+  let readPlan := fun w : Nat => IO.FS.readBinFile (plan / s!"{w}.plan")
+  let cert := (← checkSolution input readPlan workers sizes).finished
   let receipt ← verifyFinishedBytes.{0} cert (← IO.FS.readBinFile challenge)
   IO.println s!"accepted {cert.count} solution declarations and {receipt.count} challenge declarations"
   for name in receipt.targets do IO.println s!"justified {name}"
