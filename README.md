@@ -14,7 +14,7 @@ Of 1,065,214,335 expression IDs, 35,609,075 crossed a window boundary. At the bu
 
 In this workspace the pinned compiler is available with `export PATH="$PWD/.lake/toolchain/bin:$PATH"`. The built checker and planner can replay the proof directly.
 
-For a fresh build on 64-bit Linux, use the Lean toolchain in `lean-toolchain`, a C++20 compiler, Make, curl, zstd, GNU time, and Python 3 for the tests.
+For a fresh build on 64-bit Linux, use the Lean toolchain in `lean-toolchain`, Git, a C++20 compiler, Make, flock, curl, zstd, GNU time, and Python 3. `make` applies the source patch to the dependency revision in the Lake manifest. `make prepare` performs that step before a direct `lake build`. The preparation step checks the Git blob identities and preserves local edits.
 
 ```sh
 make
@@ -28,6 +28,26 @@ The script checks the compressed and uncompressed SHA-256 digests of both files.
 systemd-run --user --wait --pipe -p MemoryMax=16G -p MemorySwapMax=0 \
   -p LimitSTACK=1073741824 "$PWD/replay-grh.sh" "$HOME/.cache/window-kernel/grh"
 ```
+
+## Incremental verification
+
+After building with `make`, run the following commands on a solution export, its retirement plan, and an independently supplied challenge. Each `verify` invocation starts a client. The first starts the local worker automatically.
+
+```sh
+./retention plan 1048576 4194304 < solution.ndjson
+./window-cache verify challenge.ndjson solution.ndjson plan
+./window-cache verify challenge.ndjson solution.ndjson plan
+./window-cache verify --full-refresh challenge.ndjson solution.ndjson plan
+./window-cache stop
+```
+
+An identical solution reuses all its checked declarations. The worker compares the supplied solution bytes, window sizes, and retirement data against its own snapshot. A small exact-repeat challenge can also reuse its checked receipt. A changed challenge goes through the independent challenge checker.
+
+For an edited solution, regenerate the plan. By default the worker keeps one certificate at the end of the penultimate window. If that prefix matches, the worker rebuilds its parser tables from the prefix and type-checks the suffix. It also applies the new retirement plan at the boundary, so the suffix can keep different roots. An edit inside the checkpoint, an incompatible plan before the boundary, or a missing literal newline at a reused boundary can trigger a full check. Choose a stable earlier boundary with `--checkpoint-windows N` when repeatedly editing a larger suffix. Smaller windows give finer checkpoint granularity. The client reports the number of solution declarations reused and checked.
+
+The worker keeps the certificate in its own process. Its two disk files hold exact input bytes and plan bytes in unlinked, read-only snapshots. The operating system releases them when the worker exits. An edited input can temporarily require space for both snapshots. The default per-project session directory is under `/var/tmp`. To choose a disk with more space, pass `--session-dir /path/to/private-dir` before `verify` or `stop`. The worker stops after 15 minutes idle. Set `WINDOW_CACHE_IDLE_SECONDS=0` before starting it to keep it alive until stopped. Stopping, rebuilding the executable, or restarting the machine causes the next request to start fresh. Concurrent clients share one worker and their requests run in sequence.
+
+`WindowKernel.Extension.acceptsAppend` proves that extending a certified prefix with a checked batch accepts their exact concatenation under the reference checker. `WindowByteCompare.modelCompare_sound` proves exact prefix equality, length, and the requested end-of-file conditions for the comparison loop that reads the snapshots, under the finite byte-stream model. Actual reads and unlinked file handles rely on the operating system. The model guarantee for the challenge is indexed by its actual bytes. [Kernel proofs](WindowKernel.lean) · [Streaming comparison proof](WindowByteCompare.lean) · [Incremental benchmark](benchmarks/mathlib/incremental/README.md)
 
 ## What stays in memory
 
@@ -62,7 +82,7 @@ The solution parser and lifetime planner supply candidate declarations to the ve
 
 ### Independent audit of the checker
 
-Run `./audit-kernel.sh` to export the checker’s own proof terms and replay them with nanoda, an independent Rust implementation of Lean's kernel. The audit includes `WindowKernel.extend`, `WindowKernel.checkPreparedIO`, `WindowKernel.accepted`, `WindowKernel.challenge_model`, and `verifyBytes` with their transitive dependencies. Nanoda must find all five declarations and type-check the export with only `propext`, `Classical.choice`, and `Quot.sound` permitted as axioms. This works without downloading a mathematical proof. [nanoda source](https://github.com/ammkrn/nanoda_lib)
+Run `./audit-kernel.sh` to export the checker’s own proof terms and replay them with nanoda, an independent Rust implementation of Lean's kernel. The audit covers the batch and prefix-extension proofs, scanner equivalence, byte comparison, universe substitution, and challenge receipt paths with their transitive dependencies. Nanoda must find every requested declaration and type-check the export with only `propext`, `Classical.choice`, and `Quot.sound` permitted as axioms. This works without downloading a mathematical proof. [nanoda source](https://github.com/ammkrn/nanoda_lib)
 
 On 25 November 2026 the exported checker and its proofs occupied 739,798,278 bytes (SHA-256 `700dd1dce7ada69e191cfe9e1697e008b7af455b1bb4cb05fb52e3b912e8dfa7`). In a separate local comparison, the windowed checker and the pinned upstream con-leche both checked this file and justified the same `Nat.add_comm` challenge. The windowed checker used 391,120 KiB peak RSS and took 12.44 seconds, plus 0.53 seconds and 59,412 KiB for the preceding planner process. Upstream used 1,173,536 KiB and took 3.33 seconds. These were single runs with warm input files, 16 solution workers, the default window size, and GNU time measuring each process.
 

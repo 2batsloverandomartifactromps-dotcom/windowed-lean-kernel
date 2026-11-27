@@ -20,7 +20,10 @@ def main():
     LAKE.mkdir(exist_ok=True)
     with (LAKE / "prepare-kernel.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        if not (DEP / ".git").exists():
+        has_head = (DEP / ".git").exists() and subprocess.run(
+            ["git", "-C", DEP, "rev-parse", "--verify", "--quiet", "HEAD"],
+            stdout=subprocess.DEVNULL).returncode == 0
+        if not has_head:
             subprocess.run(["lake", "env", "true"], cwd=ROOT, check=True)
         packages = json.loads((ROOT / "lake-manifest.json").read_text())["packages"]
         pin, = [p["rev"] for p in packages if p["name"].strip("«»") == "con-leche"]

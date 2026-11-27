@@ -18,6 +18,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+from tempfile import TemporaryDirectory
 import time
 
 
@@ -172,9 +173,12 @@ def run(checker, solution, plan, prime, out, threads):
     if filesystem in {"tmpfs", "ramfs", "devtmpfs"}:
         raise RuntimeError("place output and the worker TMPDIR on a disk-backed filesystem")
     out.mkdir(mode=0o700)
-    work = out / "inputs"
-    work.mkdir()
-    temp = out / "worker-tmp"
+    with TemporaryDirectory(dir=out) as scratch:
+        measure(checker, solution, plan, prime, out, threads, Path(scratch), filesystem)
+
+
+def measure(checker, solution, plan, prime, out, threads, work, filesystem):
+    temp = work / "snapshots"
     temp.mkdir()
     appended, appended_plan, challenge, inputs = prepare(solution, plan, prime, work)
     windows = len(inputs["original_window_sizes"])
@@ -203,7 +207,7 @@ def run(checker, solution, plan, prime, out, threads):
     ]
     header = ["phase", "wall_s", "user_s", "sys_s", "cpu_s", "worker_peak_rss_KiB",
               "cgroup_peak_bytes", "cgroup_peak_scope", "swap_peak_bytes", "swap_peak_scope",
-              "oom", "oom_kills", "count", "challenge_count", "reused", "anchor_windows"]
+              "oom", "oom_kills", "count", "challenge_count", "reused", "anchor_windows", "challenge_reused"]
     initial_events = memory_events(cgroup)
     peak = Peaks(cgroup / "memory.peak")
     swap = Peaks(cgroup / "memory.swap.peak")
@@ -248,7 +252,7 @@ def run(checker, solution, plan, prime, out, threads):
                             f"{(end_system - system) / ticks:.6f}", f"{cpu:.6f}", rss,
                             peak.read(), peak.scope(), swap.read(), swap.scope(), oom, kills,
                             reply.get("count"), reply.get("challengeCount"), reply.get("reused"),
-                            reply.get("anchorWindows"),
+                            reply.get("anchorWindows"), reply.get("challengeReused"),
                         ])
                         stats.flush()
                         with log.open("rb") as diagnostics:
@@ -263,6 +267,8 @@ def run(checker, solution, plan, prime, out, threads):
                                 raise RuntimeError(f"append did not reuse a proper prefix: {reply}")
                         elif reply["reused"] != reused:
                             raise RuntimeError(f"unexpected {phase} reuse count: {reply}")
+                        if reply.get("challengeReused") is not (phase == "exact_hit"):
+                            raise RuntimeError(f"unexpected challenge-receipt reuse: {reply}")
                         if phase == "exact_hit" and any(line.startswith(b"window ") for line in progress):
                             raise RuntimeError("exact hit processed solution windows")
                         if kills:
