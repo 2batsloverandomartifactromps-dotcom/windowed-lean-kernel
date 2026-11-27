@@ -22,6 +22,136 @@ index e206df5542bafbe728c82539b4ab50b45eae68a2..c8e59c70bc06d7dfe6bdbddddeededed
    resTerm (instLevelParamsXP ks us none e hcut)
  
  /-! ## Constant substitution (task #497)
+diff --git a/ConLeche/Kernel/Expr.lean b/ConLeche/Kernel/Expr.lean
+index 758160738f63a77a2306df7d6cafb477aee462c5..bda0c3786b84477a0ec743d99283283b148749e2 100644
+--- a/ConLeche/Kernel/Expr.lean
++++ b/ConLeche/Kernel/Expr.lean
+@@ -977,23 +977,21 @@ replace.  Code outside the equality uses `ptrDec`. -/
+ @[inline] def ptrDecStruct (a b : Expr) : Decidable (a = b) :=
+   ConLeche.ptrDecEq withPtrEq ConLeche.withPtrEq_eq a b (fun _ => decEq a b)
+ 
+-/-- Does the entry at `key` identify the pair `(a, b)`?  The stored
+-addresses are the filter; the stored objects, tested by identity, are
+-the verification, and the proof behind a `true` is the entry's own.
+-At runtime a passed filter is an identity match, so `ptrDecStruct` decides
+-by pointer and never walks.  Not inlined, with everything borrowed: the
+-structural fallback inside `ptrDecStruct` takes its terms owned, and a
+-term that is an owned argument in `beqGoX` would make the descent's own
+-parameters owned (see `BeqSt.recordEq`). -/
+-@[noinline] def probeHit (m : @& BeqMap) (key : Nat) (pa pb : USize) (a b : @& Expr) :
++/-- An address match only selects an entry. The stored objects must also
++compare equal to the query, so the proof of its answer comes from `p.eq`. -/
++@[noinline] def EqPair.hits (p : @& EqPair) (pa pb : USize) (a b : @& Expr) :
+     { h : Bool // h = true → a = b } :=
+-  let p := m.getD key EqPair.dflt
+   if p.pa == pa && p.pb == pb then
+     match ptrDecStruct p.fst a, ptrDecStruct p.snd b with
+     | isTrue h1, isTrue h2 => ⟨true, fun _ => h1 ▸ h2 ▸ p.eq⟩
+     | _, _ => ⟨false, fun h => Bool.noConfusion h⟩
+   else ⟨false, fun h => Bool.noConfusion h⟩
+ 
++/-- Look up the pair in a promoted memo. An entry validates itself. -/
++@[noinline] def probeHit (m : @& BeqMap) (key : Nat) (pa pb : USize) (a b : @& Expr) :
++    { h : Bool // h = true → a = b } :=
++  (m.getD key EqPair.dflt).hits pa pb a b
++
+ /-! ### The memo discipline: memoise only what is shared (task #319)
+ 
+ The memo is the substitution walks' (`ConLeche/Cached/ExprOpsC.lean`,
+@@ -1029,27 +1027,16 @@ per-node result is the state object itself, so the descent allocates
+ only the memo's entries, as official's `apply` returning a `bool`
+ (task #574).  `beqMemo_eq` is three lines, as it always was.
+ 
+-The table is `Std.HashMap`, created at the first recorded pair.
+-Official's `ptr_pair_set` (`src/kernel/ptr_pair_set.h`) keeps its first
+-16 slots inline in the `expr_eq_fn` object and allocates only on growth;
+-a Lean value has no caller frame to live in, so its twin would be the
+-first pairs as scalar fields of `BeqSt` itself.  `BeqSt.table`'s field,
+-`BeqSt.record` and `probeHit` are the only places the table type
+-appears (task #574 record, DESIGN.md). -/
+-
+-/-- The state the descent threads, verdict and memo in one word: `fail`
+-once a pair proved unequal (a `false` aborts the whole comparison, so
+-the memo is dead from then on), `empty` before the first recorded pair,
+-`table m` after it.  `fail` and `empty` are scalars and a pass-through
+-returns the state it was given, so a node's comparison allocates
+-nothing but the memo's own growth — the official kernel's `apply`
+-returns a `bool` beside a member `m_cache` (`src/kernel/expr_eq_fn.cpp`).
+-The table type is this constructor's field: a different memo
+-representation replaces `BeqMap` here and in `BeqSt.record`/`probeHit`
+-and nowhere else. -/
++The first two recorded pairs stay in the comparison state. Larger
++comparisons promote them into the same hash map used for subsequent pairs. -/
++
++/-- The verdict and its completed-pair memo. Small comparisons allocate
++their entries but never allocate hash buckets. -/
+ inductive BeqSt where
+   | fail
+   | empty
++  | one (first : EqPair)
++  | two (first second : EqPair)
+   | table (m : BeqMap)
+ 
+ /-- Is the comparison still going (no unequal pair found)? -/
+@@ -1057,15 +1044,20 @@ inductive BeqSt where
+   | .fail => false
+   | _ => true
+ 
+-/-- The write-back: the entry under its key, in the table or in a
+-fresh one.  Never `fail`: it is applied to a completed `true` only. -/
+-@[inline] def BeqSt.record (st : BeqSt) (key : Nat) (p : EqPair) : BeqSt :=
++/-- Write back a completed equality, promoting the first two entries
++only when a third needs storage. -/
++@[inline] def BeqSt.record (st : BeqSt) (p : EqPair) : BeqSt :=
+   match st with
+-  | .table m => .table (m.insert key p)
+-  | _ => .table (({} : BeqMap).insert key p)
+-
+-theorem BeqSt.record_ok (st : BeqSt) (key : Nat) (p : EqPair) :
+-    (st.record key p).ok = true := by
++  | .one first => .two first p
++  | .two first second =>
++    let m := ({} : BeqMap).insert (beqKey first.pa first.pb) first
++    let m := m.insert (beqKey second.pa second.pb) second
++    .table (m.insert (beqKey p.pa p.pb) p)
++  | .table m => .table (m.insert (beqKey p.pa p.pb) p)
++  | _ => .one p
++
++theorem BeqSt.record_ok (st : BeqSt) (p : EqPair) :
++    (st.record p).ok = true := by
+   cases st <;> rfl
+ 
+ /-- The write-back of a proved-equal pair at its addresses: the entry
+@@ -1076,7 +1068,7 @@ own parameters owned (the compiler keeps a self tail call by owning
+ the parameter an owned argument is passed to). -/
+ @[noinline] def BeqSt.recordEq (st : BeqSt) (a b : @& Expr) (pa pb : USize) (h : a = b) :
+     BeqSt :=
+-  st.record (beqKey pa pb) ⟨a, b, pa, pb, h⟩
++  st.record ⟨a, b, pa, pb, h⟩
+ 
+ /-- A state the descent may enter a node with: one that is not `fail`.
+ A subtype, so the proof is erased and the descent's parameter is the
+@@ -1133,6 +1125,10 @@ the references inside the terms (the requirement stated in
+     else
+       let hit : { h : Bool // h = true → a = b } :=
+         match st.1 with
++        | .one p => p.hits pa pb a b
++        | .two p q =>
++          let candidate := q.hits pa pb a b
++          if candidate.1 then candidate else p.hits pa pb a b
+         | .table m => probeHit m (beqKey pa pb) pa pb a b
+         | _ => ⟨false, fun h => Bool.noConfusion h⟩
+       if hh : hit.1 then .yes st (hit.2 hh)
+@@ -1264,8 +1260,7 @@ def beqGoX (st : BeqOk) (a b : @& Expr) : BeqOutX a b :=
+     .no (fun e => Expr.noConfusion e)
+ termination_by structural a
+ 
+-/-- The descent's decision, from a fresh state (no table: the first
+-shared/shared pair proved equal creates it). -/
++/-- The descent's decision, from an empty memo. -/
+ def beqDec (a b : Expr) : Decidable (a = b) :=
+   Squash.lift (beqGoX ⟨.empty, rfl⟩ a b) fun r => decidable_of_iff _ r.2
+ 
 diff --git a/ConLeche/Verify/Cached/OpsC.lean b/ConLeche/Verify/Cached/OpsC.lean
 index f912d05cd3bc0c848b61ea6166c08e58985bc04b..41f4c332a84166fe4f2ac936d1ce9ef0089e1bd5 100644
 --- a/ConLeche/Verify/Cached/OpsC.lean
