@@ -114,13 +114,15 @@ def worker():
             p.stdout.close()
 
 
-def successful(reply, *, anchor, reuse=None, targets=None):
+def successful(reply, *, anchor, reuse=None, targets=None, challenge_reused=None):
     assert reply["ok"] is True, reply
     assert reply["anchorWindows"] == anchor, reply
     if reuse is not None:
         assert reply["reused"] == reuse, reply
     if targets is not None:
         assert reply["targets"] == [f"axiom {NAMES[n - 1]}" for n in targets], reply
+    if challenge_reused is not None:
+        assert reply["challengeReused"] is challenge_reused, reply
     return reply
 
 
@@ -132,7 +134,7 @@ def rejected(reply, message):
 def agrees_with_fresh(fixture, reply, *, windows=None):
     with worker() as fresh:
         actual = fresh(fixture, mode="full", windows=windows)
-    successful(actual, anchor=reply["anchorWindows"], reuse=0)
+    successful(actual, anchor=reply["anchorWindows"], reuse=0, challenge_reused=False)
     for key in ("count", "challengeCount", "targets"):
         assert actual[key] == reply[key], (actual, reply)
 
@@ -145,20 +147,67 @@ def rejects_like_fresh(fixture, send, message, *, windows=None):
 
 def test_challenge_refresh_and_restart(fixture):
     with worker() as send:
-        start = successful(send(fixture), anchor=1, reuse=0, targets=[1])
+        start = successful(send(fixture), anchor=1, reuse=0, targets=[1], challenge_reused=False)
+        count = start["count"]
+        successful(send(fixture), anchor=1, reuse=count, targets=[1], challenge_reused=True)
         fixture.claim(1, 2)
-        changed = successful(send(fixture), anchor=1, reuse=start["count"], targets=[1, 2])
+        changed = successful(send(fixture), anchor=1, reuse=count, targets=[1, 2],
+                             challenge_reused=False)
         assert changed["challengeCount"] == start["challengeCount"] + 1, changed
         agrees_with_fresh(fixture, changed)
+        successful(send(fixture), anchor=1, reuse=count, targets=[1, 2], challenge_reused=True)
+        original = fixture.challenge.read_bytes()
+        reordered = original.replace(b'"pre":0,"str":"prefixIdentity"',
+                                     b'"str":"prefixIdentity","pre":0', 1)
+        assert reordered != original and len(reordered) == len(original)
+        fixture.challenge.write_bytes(reordered)
+        successful(send(fixture), anchor=1, reuse=count, targets=[1, 2], challenge_reused=False)
+        fixture.challenge.write_bytes(reordered + b"?\n")
+        rejects_like_fresh(fixture, send, "challenge at line")
+        fixture.claim(1, 2)
+        successful(send(fixture), anchor=1, reuse=0, targets=[1, 2], challenge_reused=False)
         fixture.claim(1, impossible=True)
         rejects_like_fresh(fixture, send, "not justified")
         fixture.claim(1)
-        successful(send(fixture), anchor=1, reuse=0, targets=[1])
-        successful(send(fixture), anchor=1, reuse=start["count"])
-        successful(send(fixture, mode="full"), anchor=1, reuse=0)
-        successful(send(fixture), anchor=1, reuse=start["count"])
+        successful(send(fixture), anchor=1, reuse=0, targets=[1], challenge_reused=False)
+        successful(send(fixture), anchor=1, reuse=count, challenge_reused=True)
+        successful(send(fixture, mode="full"), anchor=1, reuse=0, challenge_reused=False)
+        successful(send(fixture), anchor=1, reuse=count, challenge_reused=True)
     with worker() as restarted:
-        successful(restarted(fixture), anchor=1, reuse=0, targets=[1])
+        successful(restarted(fixture), anchor=1, reuse=0, targets=[1], challenge_reused=False)
+
+
+def test_challenge_receipt_requires_whole_solution_hit(fixture):
+    with worker() as send:
+        start = successful(send(fixture, windows=2), anchor=2, reuse=0, challenge_reused=False)
+        count = start["count"]
+        successful(send(fixture, windows=2), anchor=2, reuse=count, challenge_reused=True)
+        # The appended window changes the solution bytes without adding a declaration.
+        row = encode([{"ie": 8, "bvar": 0}])
+        fixture.solution.write_bytes(BASE + row)
+        sizes = fixture.plan / "sizes"
+        sizes.write_bytes(sizes.read_bytes() + f"{len(row)}\n".encode())
+        (fixture.plan / "2.plan").write_bytes(struct.pack("<I", 0))
+        resumed = successful(send(fixture, windows=2), anchor=2, reuse=count,
+                             challenge_reused=False)
+        assert resumed["count"] == count, resumed
+        successful(send(fixture, windows=2), anchor=2, reuse=count, challenge_reused=True)
+
+
+def test_challenge_receipt_size_limit(fixture):
+    cap = 1024 * 1024
+    original = fixture.challenge.read_bytes()
+    padded = b" " * (cap - len(original)) + original
+    fixture.challenge.write_bytes(padded)
+    with worker() as send:
+        start = successful(send(fixture), anchor=1, reuse=0, targets=[1], challenge_reused=False)
+        count = start["count"]
+        successful(send(fixture), anchor=1, reuse=count, targets=[1], challenge_reused=True)
+        fixture.challenge.write_bytes(b" " + padded)
+        for _ in range(2):
+            successful(send(fixture), anchor=1, reuse=count, targets=[1], challenge_reused=False)
+        fixture.challenge.write_bytes(padded)
+        successful(send(fixture), anchor=1, reuse=count, targets=[1], challenge_reused=False)
 
 
 def test_suffix_edit_append_and_error(fixture):
@@ -317,7 +366,8 @@ def test_cli(fixture):
 
 
 def main():
-    tests = [test_challenge_refresh_and_restart, test_suffix_edit_append_and_error,
+    tests = [test_challenge_refresh_and_restart, test_challenge_receipt_requires_whole_solution_hit,
+             test_challenge_receipt_size_limit, test_suffix_edit_append_and_error,
              test_prefix_invalidation, test_bad_inputs_and_plan_invalidation,
              test_checkpoint_changes, test_append_without_lf, test_cli]
     with TemporaryDirectory() as tmp:

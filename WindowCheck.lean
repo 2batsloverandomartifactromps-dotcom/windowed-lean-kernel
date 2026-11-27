@@ -225,6 +225,34 @@ structure Receipt (bytes : ByteArray) where
   sound : ∃ parsed, parseBytes bytes = .ok parsed ∧
     ∀ (V : Type u) [SetTheory V], ∃ model, IsModel V model (· ∈ constantsOf parsed.decls.toList)
 
+structure CachedReceipt where
+  bytes : ByteArray
+  receipt : Receipt.{0} bytes
+
+/-- Compare the current challenge byte for byte before transporting its receipt. -/
+def CachedReceipt.reuse (cached : @& CachedReceipt) (bytes : @& ByteArray) :
+    Option (Receipt.{0} bytes) :=
+  if equal : cached.bytes = bytes then some (equal ▸ cached.receipt) else none
+
+theorem CachedReceipt.reuse_some_iff (cached : CachedReceipt) (bytes : ByteArray)
+    (receipt : Receipt.{0} bytes) :
+    cached.reuse bytes = some receipt ↔
+      ∃ equal : cached.bytes = bytes, receipt = equal ▸ cached.receipt := by
+  unfold CachedReceipt.reuse
+  split
+  · rename_i equal
+    constructor
+    · intro h
+      exact ⟨equal, (Option.some.inj h).symm⟩
+    · rintro ⟨_, h⟩
+      exact congrArg some h.symm
+  · rename_i different
+    constructor
+    · intro h
+      cases h
+    · rintro ⟨equal, _⟩
+      exact (different equal).elim
+
 private def verifyFinishedBytesWith (cert : Finished) (bytes : ByteArray) (persistent : Bool) :
     IO (Receipt.{u} bytes) := do
   match hp : parseBytes bytes with
@@ -255,10 +283,11 @@ def verifyBytes (cert : Certified) (bytes : ByteArray) : IO (Receipt.{u} bytes) 
   verifyFinishedBytes cert.finish bytes
 
 /-- The private worker keeps one checked prefix, the whole solution's ordered
-environment, and the snapshot from which they were checked. -/
+environment, the snapshot from which they were checked, and at most one challenge receipt. -/
 private structure ResidentSolution where
   input : WindowInputs.Snapshot
   checked : CheckedSolution
+  challengeReceipt : Option CachedReceipt
 
 private structure WorkerRequest where
   challenge : System.FilePath
@@ -302,19 +331,25 @@ private def selectSolution (request : WorkerRequest) (workers : Nat)
     let reused := anchor.cert.count
     snap.rewind
     let checked ← checkSolution snap.solution snap.readPlan workers snap.sizes (some keep) (some anchor)
-    return (⟨snap, checked⟩, reused)
+    return (⟨snap, checked, none⟩, reused)
   | .full snap =>
     let keep := WindowInputs.anchorFor snap.sizes request.windows
     snap.rewind
     let checked ← checkSolution snap.solution snap.readPlan workers snap.sizes (some keep)
-    return (⟨snap, checked⟩, 0)
+    return (⟨snap, checked, none⟩, 0)
 
 private def WorkerRequest.run (request : WorkerRequest) (workers : Nat)
     (previous : Option ResidentSolution) :
     IO (Lean.Json × ResidentSolution) := do
   let (solution, reused) ← selectSolution request workers previous
   let cert := solution.checked.finished
-  let receipt ← verifyResidentBytes.{0} cert (← IO.FS.readBinFile request.challenge)
+  let bytes ← IO.FS.readBinFile request.challenge
+  let cached := solution.challengeReceipt.bind (·.reuse bytes)
+  let challengeReused := cached.isSome
+  let receipt ← match cached with
+    | some receipt => pure receipt
+    | none => verifyResidentBytes.{0} cert bytes
+  let challengeReceipt := if bytes.size ≤ 1024 * 1024 then some ⟨bytes, receipt⟩ else none
   let anchorWindows := (solution.checked.anchor.map (·.windows)).getD 0
   return (Lean.Json.mkObj [
     ("ok", Lean.toJson true),
@@ -322,7 +357,8 @@ private def WorkerRequest.run (request : WorkerRequest) (workers : Nat)
     ("challengeCount", Lean.toJson receipt.count),
     ("targets", Lean.toJson receipt.targets),
     ("reused", Lean.toJson reused),
-    ("anchorWindows", Lean.toJson anchorWindows)], solution)
+    ("challengeReused", Lean.toJson challengeReused),
+    ("anchorWindows", Lean.toJson anchorWindows)], { solution with challengeReceipt })
 
 private def respond (line : String) (workers : Nat)
     (state : IO.Ref (Option ResidentSolution)) : IO Lean.Json := do
