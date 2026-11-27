@@ -44,17 +44,38 @@ private def consume (s : InputTables) (r : LineRec) : Except String InputTables 
     | .inr v => throw s!"{v.toError}"
   | .header | .blank => return s
 
-private partial def scanWindow (b : @& ByteArray) (i stop : USize) (line : Nat) (s : InputTables) :
+@[inline] private def pushRecentApp (base : Nat) (recent : Array Expr) (fn arg : Nat)
+    (hf : fn - base < recent.size) (ha : arg - base < recent.size) : Array Expr :=
+  recent.push (Expr.mkApp recent[fn - base] recent[arg - base])
+
+private theorem consume_recentApp (s : InputTables) (i fn arg : Nat)
+    (hi : i = s.base + s.recent.size) (hfn : s.base ≤ fn) (harg : s.base ≤ arg)
+    (hf : fn - s.base < s.recent.size) (ha : arg - s.base < s.recent.size) :
+    consume s (.expr i (.app fn arg)) =
+      .ok { s with recent := pushRecentApp s.base s.recent fn arg hf ha } := by
+  simp [consume, hi, exprOf, exprOfF, InputTables.lookups, InputTables.expr, pushRecentApp,
+    Nat.not_lt_of_ge hfn, Nat.not_lt_of_ge harg, getElem?_pos, hf, ha]
+  rfl
+
+/-- Keep the recent array separate while scanning. Applications whose two children
+are in that array use the same constructor as `consume`, with direct indexed reads. -/
+private partial def scanWindow (b : @& ByteArray) (i stop : USize) (line : Nat)
+    (symbols : StateD) (base : Nat) (recent : Array Expr) (carried : LiveRoots) :
     Except String (Nat × InputTables) := do
-  if i >= stop then return (line, s)
+  if i >= stop then return (line, ⟨symbols, base, recent, carried⟩)
   match scanLineFwd b i with
   | .err e => throw s!"line {line+1}: {e.render}"
   | .ok r j =>
     if !r.placed (line == 0) then throw s!"misplaced record at line {line+1}"
     if j == 0 || j <= i || j > stop then throw s!"unterminated line at {line+1}"
-    match consume s r with
+    if let .expr id (.app fn arg) := r then
+      if h : id = base + recent.size ∧ base ≤ fn ∧ base ≤ arg ∧
+          fn - base < recent.size ∧ arg - base < recent.size then
+        let recent := pushRecentApp base recent fn arg h.2.2.2.1 h.2.2.2.2
+        return ← scanWindow b j stop (line+1) symbols base recent carried
+    match consume ⟨symbols, base, recent, carried⟩ r with
     | .error msg => throw s!"line {line+1}: {msg}"
-    | .ok s => scanWindow b j stop (line+1) s
+    | .ok s => scanWindow b j stop (line+1) s.symbols s.base s.recent s.carried
 
 private def word (b : @& ByteArray) (i : Nat) : Nat :=
   b[i]!.toNat + 256*b[i+1]!.toNat + 65536*b[i+2]!.toNat + 16777216*b[i+3]!.toNat
@@ -94,7 +115,8 @@ private partial def readRows (h : IO.FS.Handle) (remaining line : Nat) (last : B
     return ← readRows h remaining line last st (tailBytes ++ chunk)
   let suffix := chunk.extract endPos chunk.size
   let data := if tailBytes.isEmpty then chunk else tailBytes ++ chunk
-  let (next, parsed) ← IO.ofExcept (scanWindow data 0 (data.size-suffix.size).toUSize line st)
+  let (next, parsed) ← IO.ofExcept (scanWindow data 0 (data.size-suffix.size).toUSize line
+    st.symbols st.base st.recent st.carried)
   if remaining == 0 then return (next, parsed)
   readRows h remaining next last parsed suffix
 
