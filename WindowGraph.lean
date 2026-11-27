@@ -182,6 +182,82 @@ def checkModuleG {μ : Type → Type} [CheckerIO μ] (rd : OleanReads μ) (sp : 
     | .error error => return .error (error, 0)
     | .ok own => return (checkKernel ⟨w.reach.ctx, own⟩ previous).map Subtype.val
 
+/-- Kahn's order is a scheduling hint. Only a permutation of the positions can
+select the worklist. Any other result uses the graph's original worklist. -/
+def orderedNodes (nodes : Array Graph.Node) (order : List Nat) : List Graph.Node :=
+  if order.mergeSort = List.range nodes.size then
+    order.filterMap fun k => nodes[k]?
+  else nodes.toList
+
+theorem orderedNodes_contains (nodes : Array Graph.Node) (order : List Nat)
+    {node : Graph.Node} (hnode : node ∈ nodes.toList) : node ∈ orderedNodes nodes order := by
+  unfold orderedNodes
+  split
+  next sorted =>
+    obtain ⟨i, hi, rfl⟩ := Array.mem_iff_getElem.mp (Array.mem_toList_iff.mp hnode)
+    have hsorted : i ∈ order.mergeSort := by rw [sorted]; exact List.mem_range.mpr hi
+    have horder : i ∈ order := (List.mergeSort_perm order _).mem_iff.mp hsorted
+    exact List.mem_filterMap.mpr ⟨i, horder, Array.getElem?_eq_getElem hi⟩
+  next => exact hnode
+
+structure GraphResult where
+  cache : Cache := {}
+  checked : Array Name := #[]
+  reused : Array Name := #[]
+
+private def GraphResult.add (acc : GraphResult) (m : Name) (r : CheckedModule) : GraphResult :=
+  let acc := { acc with cache := acc.cache.remember m r.memo }
+  if r.reused then { acc with reused := acc.reused.push m }
+  else { acc with checked := acc.checked.push m }
+
+private def checkNodesG {μ : Type → Type} [CheckerIO μ] (rd : OleanReads μ) (sp : Roots)
+    (previous : Name → Option KernelMemo) (jobs : Nat) :
+    List Graph.Node → GraphResult → μ (Except (Name × (CheckError × Nat)) GraphResult)
+  | [], acc => pure (.ok acc)
+  | node :: rest, acc => do
+    let m := node.1
+    match ← checkModuleG rd sp m (previous m) jobs with
+    | .error error => return .error (m, error)
+    | .ok r => checkNodesG rd sp previous jobs rest (acc.add m r)
+
+/-- Check every node of a freshly read graph with a bounded result cache. -/
+def checkAllG {μ : Type → Type} [CheckerIO μ] (rd : OleanReads μ) (sp : Roots)
+    (nodes : Array Graph.Node) (previous : Name → Option KernelMemo) (jobs : Nat := 1) :
+    μ (Except (Name × (CheckError × Nat)) GraphResult) :=
+  let order := Graph.kahn (Graph.depsOf (Graph.indexOf nodes) nodes)
+  checkNodesG rd sp previous jobs (orderedNodes nodes order.toList) {}
+
+private theorem checkNodesG_covers {rd : OleanReads ModelIO} {sp : Roots} {fs : FS}
+    {previous : Name → Option KernelMemo} {jobs : Nat} {todo : List Graph.Node}
+    {acc result : GraphResult} {hs hs' : HS}
+    (h : (checkNodesG rd sp previous jobs todo acc : ModelIO _) fs hs (.ok (.ok result)) hs') :
+    ∀ node ∈ todo, ∃ r,
+      ModelIO.CanGive (checkModuleG rd sp node.1 (previous node.1) jobs) fs (.ok r) := by
+  induction todo generalizing acc hs with
+  | nil => simp
+  | cons node rest ih =>
+    simp only [checkNodesG, ModelIO.bind_ok] at h
+    obtain ⟨worker, mid, hw, h⟩ := h
+    cases worker with
+    | error error => simp [ModelIO.pure_iff] at h
+    | ok r =>
+      intro e he
+      rcases List.mem_cons.mp he with rfl | he
+      · exact ⟨r, hs, mid, hw⟩
+      · exact ih h e he
+
+/-- A successful traversal includes a successful current-snapshot check for
+every node of the actual graph, independently of the scheduling order. -/
+theorem checkAllG_covers {rd : OleanReads ModelIO} {sp : Roots} {fs : FS}
+    {nodes : Array Graph.Node} {previous : Name → Option KernelMemo} {jobs : Nat}
+    {result : GraphResult}
+    (h : ModelIO.CanGive (checkAllG rd sp nodes previous jobs) fs (.ok result)) :
+    ∀ n ∈ nodes.toList, ∃ r,
+      ModelIO.CanGive (checkModuleG rd sp n.1 (previous n.1) jobs) fs (.ok r) := by
+  obtain ⟨_, _, h⟩ := h
+  intro node member
+  exact checkNodesG_covers h node (orderedNodes_contains _ _ member)
+
 private def HomeGood (sp : Roots) (fs : FS) (values : Array ModRef) : Prop :=
   ∀ md ∈ values, ∃ f r a, ModelIO.CanGive (readFiles sp md.name .private) fs (.ok f) ∧
     f.viewRegion .private = some (r, a) ∧ md.frontier.Good r
@@ -316,5 +392,46 @@ theorem graph_models (V : Type u) [SetTheory V] {sp resolved : Roots}
   intro m hm
   obtain ⟨_, _, _, _, hworker⟩ := hworkers m hm
   exact ⟨jobs, checkModuleG_accept hreads hresolved hbare hworker⟩
+
+/-- The successful worker traversal of a freshly checked graph gives a
+compatible family of models on the current snapshot. Cache contents and
+the scheduler's order do not constrain the claim. -/
+theorem checkAllG_models (V : Type u) [SetTheory V] {sp resolved : Roots}
+    {fs : FS} {r : Name} {graphJobs jobs : Nat} {nodes : Array Graph.Node}
+    {rd : OleanReads ModelIO} {previous : Name → Option KernelMemo} {result : GraphResult}
+    (hsp : sp.bare = sp) (hreads : OleanReads.Within fs fs rd sp)
+    (hgraph : ModelIO.CanGive (Graph.graphOf sp [r] graphJobs) fs (.ok (nodes, resolved)))
+    (hwork : ModelIO.CanGive (checkAllG rd resolved nodes previous jobs) fs (.ok result)) :
+    ∃ model : Name → (Name → List Nat → V),
+      (∀ m, InClosure sp fs #[r] m → IsModel V (model m) (moduleConstants sp fs m)) ∧
+      (∀ m n m', InClosure sp fs #[r] m → Sees sp fs m n m' → model m n = model m' n) := by
+  apply graph_models V hsp hreads hgraph
+  intro m hm
+  obtain ⟨node, he, rfl⟩ := List.mem_map.mp hm
+  obtain ⟨r, hr⟩ := checkAllG_covers hwork node he
+  exact ⟨previous node.1, r, hr⟩
+
+/-- The graph worker's concrete read configuration: resolve the current
+snapshot's roots, then check every module with those reads. -/
+theorem checkAllOfPath_models (V : Type u) [SetTheory V] {sp resolved : Roots}
+    {fs : FS} {r : Name} {graphJobs jobs : Nat} {nodes : Array Graph.Node}
+    {previous : Name → Option KernelMemo} {result : GraphResult} (hsp : sp.bare = sp)
+    (hgraph : ModelIO.CanGive (Graph.graphOf sp [r] graphJobs) fs (.ok (nodes, resolved)))
+    (hwork : ModelIO.CanGive
+      (checkAllG (OleanReads.ofPath resolved) resolved nodes previous jobs) fs (.ok result)) :
+    ∃ model : Name → (Name → List Nat → V),
+      (∀ m, InClosure sp fs #[r] m → IsModel V (model m) (moduleConstants sp fs m)) ∧
+      (∀ m n m', InClosure sp fs #[r] m → Sees sp fs m n m' → model m n = model m' n) := by
+  have hg := hgraph
+  obtain ⟨_, _, run⟩ := hg
+  obtain ⟨_, _, _, _, _, hresolved, hbare⟩ := Graph.graphOf_ok hsp run
+  have hreads : OleanReads.Within fs fs (OleanReads.ofPath resolved) sp :=
+    ⟨fun m => ModelIO.Within.of_sub (moduleImports_sub' hresolved hbare m)
+        (moduleImports_within fs sp m),
+      fun m level => ModelIO.Within.of_sub (readFiles_sub' hresolved hbare m level)
+        (readFiles_within fs sp m level),
+      fun part => ModelIO.Within.of_sub (readPartNames_sub' hresolved hbare part)
+        (readPartNames_within fs sp part)⟩
+  exact checkAllG_models V hsp hreads hgraph hwork
 
 end WindowGraph
