@@ -28,6 +28,6 @@ theorem directWalk_nodes_le (e : Expr) (h : e.hasDeepChild = false) : expression
 theorem directEquality_nodes_le (e : Expr) (h : e.beqHasCompoundChild = false) : expressionNodes e ≤ 4 := by
   apply shallow_nodes
   have child : Expr.beqRecursive = Expr.isCompoundF := by funext a; cases a <;> rfl
-  cases e <;> simp_all only [Expr.beqHasCompoundChild, Expr.hasCompoundChild, child]
+  cases e <;> simp_all only [Expr.beqHasCompoundChild, Expr.hasCompoundChild]
 
 end WindowKernel

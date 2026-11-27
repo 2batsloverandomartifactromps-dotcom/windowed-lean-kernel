@@ -16,3 +16,4 @@ test: all
 	python3 -B test_incremental.py
 	python3 -B test_module_graph.py
 	lake env lean --run test_live_roots.lean
+	timeout 60s lake env lean --run test_shared_expr.lean 32768 32768
