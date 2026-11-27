@@ -17,6 +17,7 @@ flat=(WindowKernel.extend WindowKernel.checkPreparedIO WindowKernel.checkPrepare
        WindowKernel.SymbolCheckpoint.restore_capture WindowKernel.SymbolCheckpoint.restore_insert
        WindowKernel.scanLineFwd_extend WindowKernel.scanLineFwd_prepend WindowKernel.firstEnd_spec
        ConLeche.Expr.beqMemo_iff ConLeche.FBase.find_eq_fused ConLeche.FBase.findTable_eq_fused
+       ConLeche.Expr.hasCompoundChild_eq_cached ConLeche.Expr.packedFields_matchLegacy
        ConLeche.FEnv.contains_eq ConLeche.Cached.recordJob_eq_noInstall
        ConLeche.Expr.instantiateRevRange_spec ConLeche.Expr.allLevelParamsDefinedC_spec
        ConLeche.Cached.constsResolveFC_spec)
