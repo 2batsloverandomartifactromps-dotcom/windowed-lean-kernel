@@ -169,6 +169,10 @@ def main():
         run(False, "line 11: expected a decimal number")
         append_app(b'{"app":{"arg":7,"fn":8},"ie":7}\n')
         run(False, "line 11: undefined expression 8")
+        # Ten digits fit the fast path. Eleven use the general scanner.
+        for fn in (b"9876543210", b"19876543210"):
+            append_app(b'{"app":{"arg":1,"fn":' + fn + b'},"ie":7}\n')
+            run(False, f"line 11: undefined expression {fn.decode()}")
         append_app(canonical, carried=(0, 1))
         run(True, "justified axiom windowIdentity")
         append_app(canonical, carried=(1,))

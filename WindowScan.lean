@@ -23,13 +23,6 @@ private theorem usize_plus_one_gt {b : ByteArray} {i : USize}
   rw [USize.lt_iff_toNat_lt, usizeStep b i hi]
   omega
 
-private inductive DigitRun (b : ByteArray) (start : USize) (acc : UInt64) (budget : Nat)
-  | long
-  | short (value : UInt64) (next : USize)
-      (positions : start.toNat ≤ next.toNat ∧ next.toNat - start.toNat ≤ budget)
-      (end_eq : skipDigits b start = next)
-      (value_eq : readNat64 b start next acc = value)
-
 private theorem skipDigits_stop {b : ByteArray} {i : USize}
     (h : isDigit (byteAt b i) = false) : skipDigits b i = i := by
   rw [skipDigits]
@@ -44,68 +37,106 @@ private theorem readNat64_stop (b : ByteArray) (i : USize) (acc : UInt64) :
   rw [readNat64]
   split <;> simp
 
-private def scanDigits (b : @& ByteArray) (start : USize) (initial : UInt64)
-    (limit : Nat) (i : USize) (acc : UInt64) (left : UInt8)
-    (progress : start.toNat ≤ i.toNat)
-    (length : i.toNat - start.toNat + left.toNat ≤ limit)
+/-- The low four bits hold the width (zero requests the general scanner).
+The rest hold the value. Its proof is erased, so the loop returns one machine word. -/
+private structure Number (b : ByteArray) (start : USize) where
+  packed : UInt64
+  sound : packed % 16 ≠ 0 →
+    let next := start + (packed % 16).toUSize
+    start < next ∧ numEnd b start = next ∧ readNatAt b start next = (packed / 16).toNat
+
+@[inline] private def numberPacked {b : ByteArray} {start next : USize} {width value : UInt64}
+    (hwidth : width.toNat ≤ 10) (hvalue : value.toNat < 10^10)
+    (pos : next.toNat = start.toNat + width.toNat)
+    (hend : skipDigits b start = next) (hval : readNat64 b start next 0 = value) :
+    Number b start :=
+  if ha : start < next then
+    if hz : byteAt b start == 48 && next != start + 1 then ⟨0, by simp⟩
+    else ⟨value * 16 + width, by
+      have hbits : (value * 16 + width).toNat = 16 * value.toNat + width.toNat := by
+        simp only [UInt64.toNat_add, UInt64.toNat_mul, UInt64.reduceToNat, Nat.reducePow]
+        omega
+      have hmod : (value * 16 + width) % 16 = width := by
+        apply UInt64.toNat_inj.mp
+        rw [UInt64.toNat_mod, hbits]
+        change (16 * value.toNat + width.toNat) % 16 = width.toNat
+        omega
+      have hdiv : ((value * 16 + width) / 16).toNat = value.toNat := by
+        rw [UInt64.toNat_div, hbits]
+        change (16 * value.toNat + width.toNat) / 16 = value.toNat
+        omega
+      have hnext : start + width.toUSize = next := by
+        apply USize.toNat_inj.mp
+        have hw : width.toUSize.toNat = width.toNat := by
+          rw [UInt64.toNat_toUSize]
+          exact Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt hwidth
+            (Nat.lt_of_lt_of_le (by decide : 10 < 2^32) USize.le_size))
+        rw [USize.toNat_add, hw, ← pos, Nat.mod_eq_of_lt next.toNat_lt_size]
+      intro _
+      dsimp only
+      rw [hmod, hdiv, hnext]
+      have hn : next ≠ start := fun h => by simp [h] at ha
+      have hle := USize.le_of_lt ha
+      have hs : next - start ≤ 18 := by
+        rw [USize.le_iff_toNat_le, USize.toNat_sub_of_le next start hle]
+        rw [show (18 : USize).toNat = 18 from USize.toNat_ofNat_of_lt_32 (by decide)]
+        omega
+      exact ⟨ha, by simp [numEnd, hend, hn, hz], by simp [readNatAt, hs, hval]⟩⟩
+  else ⟨0, by simp⟩
+
+private def scanDigits (b : @& ByteArray) (start i : USize) (acc width : UInt64)
+    (hwidth : width.toNat ≤ 10) (hacc : acc.toNat < 10^width.toNat)
+    (pos : i.toNat = start.toNat + width.toNat)
     (end_eq : skipDigits b start = skipDigits b i)
-    (value_eq : ∀ e, i ≤ e → readNat64 b start e initial = readNat64 b i e acc) :
-    DigitRun b start initial limit :=
+    (value_eq : ∀ e, i ≤ e → readNat64 b start e 0 = readNat64 b i e acc) :
+    Number b start :=
   if h : i < b.usize then
     let c := b.uget i (usizeInBounds b i h)
     if hd : isDigit c = true then
-      if hl : 0 < left then
+      if hw : width < 10 then
         let next := i + 1
         let value := acc * 10 + (c - 48).toUInt64
-        have hs : next.toNat = i.toNat + 1 := usizeStep b i h
-        have hleft : (left - 1).toNat = left.toNat - 1 :=
-          UInt8.toNat_sub_of_le _ _ hl
-        scanDigits b start initial limit next value (left - 1) (by omega)
-          (by rw [hleft]; have := UInt8.lt_iff_toNat_lt.mp hl; omega)
+        have hroom : width.toNat < 10 := UInt64.lt_iff_toNat_lt.mp hw
+        have hwidth' : (width + 1).toNat = width.toNat + 1 := by
+          simp only [UInt64.toNat_add, UInt64.reduceToNat, Nat.reducePow]
+          omega
+        have hbound : 10^width.toNat ≤ 10^10 := Nat.pow_le_pow_right (by decide) hwidth
+        have hdigit : (c - 48).toUInt64.toNat < 10 := by
+          simp only [isDigit, Bool.and_eq_true, decide_eq_true_eq] at hd
+          rw [UInt8.toNat_toUInt64, UInt8.toNat_sub_of_le _ _ hd.1]
+          have := UInt8.le_iff_toNat_le.mp hd.2
+          change c.toNat ≤ 57 at this
+          change c.toNat - 48 < 10
+          omega
+        scanDigits b start next value (width + 1)
+          (by rw [hwidth']; omega)
+          (by
+            rw [hwidth', Nat.pow_succ]
+            simp only [value, UInt64.toNat_add, UInt64.toNat_mul, UInt64.reduceToNat, Nat.reducePow]
+            have hd : (10 : UInt64).toNat = 10 := rfl
+            omega)
+          (by rw [usizeStep b i h, hwidth']; omega)
           (by rw [end_eq, skipDigits, dite_eq_left h, ite_eq_left hd])
           (by
             intro e he
             have hi := USize.lt_of_lt_of_le (usize_plus_one_gt h) he
             rw [value_eq e (USize.le_of_lt hi), readNat64, dite_eq_left h, ite_eq_left hi])
-      else .long
+      else ⟨0, by simp⟩
     else
-      .short acc i (by omega)
+      numberPacked hwidth (Nat.lt_of_lt_of_le hacc (Nat.pow_le_pow_right (by decide) hwidth)) pos
         (end_eq.trans (skipDigits_stop (by rw [byteAt, dite_eq_left h]; simpa using hd)))
         ((value_eq i (USize.le_refl _)).trans (readNat64_stop b i acc))
   else
-    .short acc i (by omega)
+    numberPacked hwidth (Nat.lt_of_lt_of_le hacc (Nat.pow_le_pow_right (by decide) hwidth)) pos
       (end_eq.trans (skipDigits_stop (by rw [byteAt, dite_eq_right h]; decide)))
       ((value_eq i (USize.le_refl _)).trans (readNat64_stop b i acc))
-termination_by left.toNat
+termination_by 10 - width.toNat
 decreasing_by
-  rw [hleft]
-  have := UInt8.lt_iff_toNat_lt.mp hl
+  rw [hwidth']
   omega
 
-private inductive Number (b : ByteArray) (start : USize)
-  | fallback
-  | found (value : Nat) (next : USize)
-      (advances : start < next) (end_eq : numEnd b start = next)
-      (value_eq : readNatAt b start next = value)
-
 @[inline] private def scanNumber (b : @& ByteArray) (i : USize) : Number b i :=
-  match scanDigits b i 0 18 i 0 18 (by omega)
-      (by rw [Nat.sub_self, Nat.zero_add]; decide) rfl (fun _ _ => rfl) with
-  | .long => .fallback
-  | .short value next pos hend hval =>
-    if ha : i < next then
-      if hz : byteAt b i == 48 && next != i + 1 then .fallback
-      else
-        .found value.toNat next ha
-          (by
-            have hn : next ≠ i := fun h => by simp [h] at ha
-            simp [numEnd, hend, hn, hz])
-          (by
-            have hle : i ≤ next := USize.le_iff_toNat_le.mpr pos.1
-            have hs : next - i ≤ 18 := by
-              simpa [USize.le_iff_toNat_le, USize.toNat_sub_of_le next i hle] using pos.2
-            simp [readNatAt, hs, hval])
-    else .fallback
+  scanDigits b i i 0 0 (by decide) (by decide) (by simp) rfl (fun _ _ => rfl)
 
 private theorem get_eq_byteAt {b : ByteArray} {i : USize} (hi : i < b.usize) :
     b.uget i (usizeInBounds b i hi) = byteAt b i := by
@@ -558,7 +589,7 @@ private theorem canonicalApp_sound {b : ByteArray} {p a f e : USize} {arg fn id 
     notWs_of_nonzero hn (by decide), hn] using hp
 
 /-- A recognized canonical row carries the corresponding result from the general scanner.
-Rows outside this byte layout or with more than eighteen digits in a field use that scanner. -/
+Rows outside this byte layout or with more than ten digits in a field use that scanner. -/
 inductive CanonicalApp (b : ByteArray) (start : USize) where
   | fallback
   | found (id fn arg : Nat) (next : USize)
@@ -567,16 +598,26 @@ inductive CanonicalApp (b : ByteArray) (start : USize) where
 @[inline] def scanCanonicalApp (b : @& ByteArray) (p : USize) : CanonicalApp b p := Id.run do
   if rs : room b p 14 = true then
     if hs : appStart b p rs = true then
-      let .found arg a ha hea hva := scanNumber b (p + 14) | return .fallback
-      if rn : room b a 6 = true then
-        if hn : appFn b a rn = true then
-          let .found fn f hf hef hvf := scanNumber b (a + 6) | return .fallback
-          if rd : room b f 7 = true then
-            if hd : appId b f rd = true then
-              let .found id e hi hei hvi := scanNumber b (f + 7) | return .fallback
-              if he : lit2 b e 125 10 = true then
-                return .found id fn arg (e + 1 + 1)
-                  (canonicalApp_sound rs hs ha hea hva rn hn hf hef hvf rd hd hi hei hvi he)
+      let arg := scanNumber b (p + 14)
+      if ha0 : arg.packed % 16 ≠ 0 then
+        let a := p + 14 + (arg.packed % 16).toUSize
+        have ⟨ha, hea, hva⟩ := arg.sound ha0
+        if rn : room b a 6 = true then
+          if hn : appFn b a rn = true then
+            let fn := scanNumber b (a + 6)
+            if hf0 : fn.packed % 16 ≠ 0 then
+              let f := a + 6 + (fn.packed % 16).toUSize
+              have ⟨hf, hef, hvf⟩ := fn.sound hf0
+              if rd : room b f 7 = true then
+                if hd : appId b f rd = true then
+                  let id := scanNumber b (f + 7)
+                  if hi0 : id.packed % 16 ≠ 0 then
+                    let e := f + 7 + (id.packed % 16).toUSize
+                    have ⟨hi, hei, hvi⟩ := id.sound hi0
+                    if he : lit2 b e 125 10 = true then
+                      return .found (id.packed / 16).toNat (fn.packed / 16).toNat
+                        (arg.packed / 16).toNat (e + 1 + 1)
+                        (canonicalApp_sound rs hs ha hea hva rn hn hf hef hvf rd hd hi hei hvi he)
   return .fallback
 
 /-- Selecting the canonical result when available yields exactly the general
