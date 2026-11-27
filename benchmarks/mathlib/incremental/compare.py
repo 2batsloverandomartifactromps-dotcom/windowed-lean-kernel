@@ -23,8 +23,13 @@ def counted_checker(work, checker, mode):
                "--regid", str(os.getgid()), "--init-groups", "--no-new-privs"]
     check_group = 'test "$(cat /proc/self/cgroup)" = "$1" || exit 125\nshift\nexec "$@"'
     script = work / "checker"
-    script.write_text("#!/bin/sh\nset -eu\n" + shlex.join(cmd + ["sh", "-c", check_group, "sh"])
-                      + ' "$(cat /proc/self/cgroup)" ' + shlex.quote(str(checker)) + ' "$@"\n')
+    # sudo can remove the worker and profiler settings supplied by trial.sh.
+    # Forward their exact values as arguments to the unprivileged checker.
+    forward = "".join(f'if [ "${{{key}+x}}" ]; then set -- {key}="${key}" "$@"; fi\n'
+                      for key in ("LEAN_NUM_THREADS", "LEAN_STACK_SIZE_KB", "WINDOW_PROFILE"))
+    script.write_text("#!/bin/sh\nset -eu\nset -- " + shlex.quote(str(checker)) + ' "$@"\n'
+                      + forward + shlex.join(cmd + ["sh", "-c", check_group, "sh"])
+                      + ' "$(cat /proc/self/cgroup)" env "$@"\n')
     script.chmod(0o700)
     return script
 

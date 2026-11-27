@@ -8,7 +8,7 @@ fi
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 python3 prepare-kernel.py
-lake build +WindowCheck +WindowGraph
+lake build +WindowCheck +WindowGraph +WindowMemoBounds
 flat=(WindowKernel.extend WindowKernel.checkPreparedIO WindowKernel.checkPreparedExtensionIO
        WindowKernel.Extension.acceptsAppend WindowKernel.Certified.acceptsPrefix
        WindowKernel.accepted WindowKernel.challenge_model verifyBytes verifyResidentBytes
@@ -52,3 +52,4 @@ PY
 
 audit WindowCheck "${flat[@]}"
 audit WindowGraph "${graph[@]}"
+audit WindowMemoBounds WindowKernel.directWalk_nodes_le WindowKernel.directEquality_nodes_le

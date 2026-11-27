@@ -9,7 +9,7 @@ rev = "bc6676101c488e21ce71a317b33905534d497e14"
 
 [[lean_lib]]
 name = "WindowKernel"
-roots = ["WindowKernel", "LiveRoots", "WindowScan", "WindowInputs", "WindowByteCompare", "WindowGraph"]
+roots = ["WindowKernel", "LiveRoots", "WindowScan", "WindowInputs", "WindowByteCompare", "WindowGraph", "WindowMemoBounds"]
 
 [[lean_exe]]
 name = "window-check"
