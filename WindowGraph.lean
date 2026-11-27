@@ -30,7 +30,7 @@ structure KernelMemo where
   ownJobs : OwnJobs input
 
 structure CheckedModule where
-  memo : KernelMemo
+  memo : Option KernelMemo
   reused : Bool
 
 /-! The memo budget charges for materialized declarations and expressions, including
@@ -110,15 +110,17 @@ private def spend (remaining : Nat) : List Cell → Option Nat
 termination_by remaining
 decreasing_by dsimp [words] at _h ⊢; omega
 
+private def entryWords : Nat := 250000
+
+private def spendArray (remaining : Nat) (ds : Array Declaration) : Option Nat :=
+  ds.foldlM (fun fuel d => spend fuel [.decl d]) remaining
+
 /-- An estimated machine-word charge, limited to a bounded traversal. -/
-def KernelMemo.admissionWeight (memo : KernelMemo) (limit : Nat) : Option Nat := Id.run do
-  if limit < 16 then return none
-  let mut remaining := limit - 16
-  for ds in #[memo.input.ctx, memo.input.own] do
-    for d in ds do
-      let some next := spend remaining [.decl d] | return none
-      remaining := next
-  return some (limit - remaining)
+def KernelMemo.admissionWeight (memo : KernelMemo) (limit : Nat) : Option Nat := do
+  if limit < 16 then none else do
+    let remaining ← spendArray (limit - 16) memo.input.ctx
+    let remaining ← spendArray remaining memo.input.own
+    return limit - remaining
 
 private structure CacheEntry where
   name : Name
@@ -134,7 +136,7 @@ def Cache.lookup (cache : Cache) (name : Name) : Option KernelMemo :=
 
 def Cache.remember (cache : Cache) (name : Name) (memo : KernelMemo) : Cache := Id.run do
   let previous := cache.entries.filter (·.name != name)
-  let some weight := memo.admissionWeight 250000 | return ⟨previous⟩
+  let some weight := memo.admissionWeight entryWords | return ⟨previous⟩
   let mut kept := #[⟨name, memo, weight⟩]
   let mut total := weight
   for entry in previous do
@@ -162,13 +164,43 @@ termination_by ds.size-i
 /-- Equality compares all declarations, including theorem values, at their own
 ordered positions. Both the lookup context and the checked records are keys. -/
 def checkKernel (input : KernelInput) (previous : Option KernelMemo) :
-    CheckResult {result : CheckedModule // result.memo.input = input} := do
+    CheckResult ({memo : KernelMemo // memo.input = input} × Bool) := do
   if let some memo := previous then
-    if h : memo.input = input then return ⟨⟨memo, true⟩, h⟩
+    if h : memo.input = input then return (⟨memo, h⟩, true)
   let records := input.records
   let ⟨passed⟩ ← checkJobs records (buildIndex records).freeze input.ctx.size input.ctx.size
     (fun _ hs hi => False.elim (Nat.not_lt_of_ge hs hi))
-  return ⟨⟨⟨input, passed⟩, false⟩, rfl⟩
+  return (⟨⟨input, passed⟩, rfl⟩, false)
+
+/-- To keep proof-body materialization within the entry budget, stop after
+the first record that cannot be admitted. Large modules use the existing
+streaming worker, which loads each theorem in its own job. -/
+private def fillBounded {μ : Type → Type} [CheckerIO μ] (sp : Roots) (refs : Array ModRef) :
+    ValueCache → List Declaration → Array Declaration → Nat →
+    μ (Except CheckError (Option (Array Declaration)))
+  | _, [], acc, _ => pure (.ok (some acc))
+  | cache, d :: ds, acc, remaining => do
+    match ← fillRecord sp refs cache d with
+    | (_, .error error) => return .error error
+    | (cache, .ok d) =>
+      match spend remaining [.decl d] with
+      | none => return .ok none
+      | some remaining => fillBounded sp refs cache ds (acc.push d) remaining
+
+private def prepareBounded {μ : Type → Type} [CheckerIO μ] (sp : Roots) (m : Name)
+    (w : WorkerRead) : μ (Except CheckError (Option (Array Declaration))) :=
+  match spendArray (entryWords - 16) w.reach.ctx with
+  | none => pure (.ok none)
+  | some remaining =>
+    fillBounded sp #[⟨m, w.home.frontier⟩] w.values w.own.toList #[] remaining
+
+private def checkStreaming {μ : Type → Type} [CheckerIO μ] (sp : Roots) (m : Name)
+    (w : WorkerRead) (jobs : Nat) : μ (CheckResult CheckedModule) := do
+  let records := w.reach.ctx ++ w.own
+  let jr := Jobs.plain records
+  let res ← checkOleansG .verified maxNatSizeDefault .off 0 0 0 jobs sp
+    #[⟨m, w.home.frontier⟩] jr w.reach.ctx.size false w.values
+  return res.map fun _ => ⟨none, false⟩
 
 /-- Modular checking with optional reuse of the own-record jobs. The complete
 worker read, including the current import/capture checks, precedes each lookup. -/
@@ -178,9 +210,12 @@ def checkModuleG {μ : Type → Type} [CheckerIO μ] (rd : OleanReads μ) (sp : 
   match ← workerRead rd m .off 0 jobs with
   | .error error => return .error error
   | .ok w =>
-    match ← fillRecords sp #[⟨m, w.home.frontier⟩] w.values w.own.toList #[] with
+    match ← prepareBounded sp m w with
     | .error error => return .error (error, 0)
-    | .ok own => return (checkKernel ⟨w.reach.ctx, own⟩ previous).map Subtype.val
+    | .ok none => checkStreaming sp m w jobs
+    | .ok (some own) =>
+      return (checkKernel ⟨w.reach.ctx, own⟩ previous).map fun (memo, reused) =>
+        ⟨some memo.val, reused⟩
 
 /-- Kahn's order is a scheduling hint. Only a permutation of the positions can
 select the worklist. Any other result uses the graph's original worklist. -/
@@ -206,7 +241,9 @@ structure GraphResult where
   reused : Array Name := #[]
 
 private def GraphResult.add (acc : GraphResult) (m : Name) (r : CheckedModule) : GraphResult :=
-  let acc := { acc with cache := acc.cache.remember m r.memo }
+  let acc := match r.memo with
+    | none => acc
+    | some memo => { acc with cache := acc.cache.remember m memo }
   if r.reused then { acc with reused := acc.reused.push m }
   else { acc with checked := acc.checked.push m }
 
@@ -293,25 +330,29 @@ private theorem fillRecord_ok {sp : Roots} {fs : FS} {values : Array ModRef}
     all_goals exact plain rfl h
   | _ => exact plain rfl h
 
-private theorem fillRecords_ok {sp : Roots} {fs : FS} {values : Array ModRef}
+private theorem fillBounded_ok {sp : Roots} {fs : FS} {values : Array ModRef} {remaining : Nat}
     {cache : ValueCache} {ds : List Declaration} {acc filled : Array Declaration} {hs hs' : HS}
     (good : HomeGood sp fs values) (hc : CacheOK sp fs values cache)
-    (h : (fillRecords sp values cache ds acc : ModelIO _) fs hs (.ok (.ok filled)) hs') :
+    (h : (fillBounded sp values cache ds acc remaining : ModelIO _) fs hs (.ok (.ok (some filled))) hs') :
     filled.toList = acc.toList ++ ds.map (fillDecl (fillOf sp fs values)) := by
-  induction ds generalizing cache acc hs with
+  induction ds generalizing cache acc remaining hs with
   | nil =>
-    simp only [fillRecords, ModelIO.pure_iff, Except.ok.injEq] at h
+    simp only [fillBounded, ModelIO.pure_iff, Except.ok.injEq, Option.some.injEq] at h
     obtain ⟨rfl, -⟩ := h
     simp
   | cons d ds ih =>
-    simp only [fillRecords, ModelIO.bind_ok] at h
+    simp only [fillBounded, ModelIO.bind_ok] at h
     obtain ⟨⟨next, result⟩, mid, hrecord, h⟩ := h
     cases result with
     | error error => simp [ModelIO.pure_iff] at h
     | ok record =>
       obtain ⟨hcache, hf⟩ := fillRecord_ok good hc hrecord
-      rw [ih hcache h, Array.toList_push, hf]
-      simp
+      cases hspend : spend remaining [.decl record] with
+      | none => simp [hspend, ModelIO.pure_iff] at h
+      | some budget =>
+        simp only [hspend] at h
+        rw [ih hcache h, Array.toList_push, hf]
+        simp
 
 private theorem KernelMemo.run (memo : KernelMemo)
     (hnodup : NodupNames (streamEnv memo.input.ctx.toList)) :
@@ -323,15 +364,47 @@ private theorem KernelMemo.run (memo : KernelMemo)
   intro k hk hstart
   exact memo.ownJobs k hstart hk hk
 
+private theorem prepareBounded_ok {R : Roots} {fs : FS} {m : Name} {w : WorkerRead}
+    {hs hs' : HS} {own : Array Declaration} (good : HomeGood R fs #[⟨m, w.home.frontier⟩])
+    (cache : CacheOK R fs #[⟨m, w.home.frontier⟩] w.values)
+    (h : (prepareBounded R m w : ModelIO _) fs hs (.ok (.ok (some own))) hs') :
+    own.toList = w.own.toList.map (fillDecl (fillOf R fs #[⟨m, w.home.frontier⟩])) := by
+  cases hbudget : spendArray (entryWords - 16) w.reach.ctx with
+  | none => simp [prepareBounded, hbudget, ModelIO.pure_iff] at h
+  | some remaining =>
+    simp only [prepareBounded, hbudget] at h
+    simpa using fillBounded_ok good cache h
+
 private theorem resultInput {input : KernelInput} {previous : Option KernelMemo}
     {result : CheckedModule}
-    (h : (checkKernel input previous).map Subtype.val = .ok result) : result.memo.input = input := by
+    (h : (checkKernel input previous).map
+      (fun (memo, reused) => (⟨some memo.val, reused⟩ : CheckedModule)) = .ok result) :
+    ∃ memo, result.memo = some memo ∧ memo.input = input := by
   cases hc : checkKernel input previous with
   | error err => simp [hc, Except.map] at h
   | ok ans =>
+    obtain ⟨memo, reused⟩ := ans
     simp only [hc, Except.map, Except.ok.injEq] at h
     subst result
-    exact ans.property
+    exact ⟨memo, rfl, memo.property⟩
+
+private theorem checkStreaming_accept {sp R : Roots} {fs : FS} {m : Name} {jobs : Nat}
+    {w : WorkerRead} {result : CheckedModule} {hs hs' : HS}
+    (hR : R.Ok fs) (hp : R.bare = sp) (facts : WorkerFacts natOpPinSets sp fs m jobs w)
+    (h : (checkStreaming R m w jobs : ModelIO _) fs hs (.ok (.ok result)) hs') :
+    WorkerAccepted natOpPinSets sp fs m jobs := by
+  simp only [checkStreaming, ModelIO.bind_ok] at h
+  obtain ⟨value, mid, hv, h⟩ := h
+  cases value with
+  | error e => simp [Except.map, ModelIO.pure_iff] at h
+  | ok resultValue =>
+    cases resultValue
+    have verdict : (verdictG "--verified" w.own.size 0 (w.reach.ctx ++ w.own) (.ok ()) :
+        ModelIO _) fs mid (.ok 0) mid := by
+      simp [verdictG, outLine, ModelIO.bind_ok, ModelIO.liftIO_iff, ModelIO.pure_iff]
+    have run := worker_tail hR hp facts "--verified" "" false 0 0 0
+      (Jobs.plain (w.reach.ctx ++ w.own)) (.ok ()) hs mid hv 0 mid verdict rfl
+    exact run.accepted
 
 /-- An accepted graph worker on the current model snapshot has the upstream
 worker's full acceptance. A memo contributes only proofs for the exact current
@@ -351,26 +424,28 @@ theorem checkModuleG_accept {rd : OleanReads ModelIO} {sp R : Roots} {fs : FS} {
     obtain ⟨filled, _, hfilled, h⟩ := h
     cases filled with
     | error err => simp [ModelIO.pure_iff] at h
-    | ok own =>
-      have good : HomeGood R fs #[⟨m, w.home.frontier⟩] := by
-        intro md hmd
-        obtain ⟨f, r, a, hf, hv, hg⟩ := workerFacts_good facts md hmd
-        exact ⟨f, r, a, readFiles_rev hR (hp ▸ hf), hv, hg⟩
-      have hone := fillRecords_ok good (CacheOK.roots hR (by rw [hp]; exact facts.values)) hfilled
-      rw [fillOf_roots hR, hp] at hone
-      simp only [List.nil_append] at hone
-      simp only [ModelIO.pure_iff, Except.ok.injEq] at h
-      have heq := resultInput h.1.symm
-      have hnd : NodupNames (streamEnv result.memo.input.ctx.toList) := by
-        rw [heq]
-        exact nodupNames_streamEnv facts.nodup
-      have hrun := result.memo.run hnd
-      rw [heq] at hrun
-      apply WorkerRan.accepted (maxNatSize := maxNatSizeDefault)
-      refine ⟨w, facts, ?_⟩
-      have hsize : own.size = w.own.size := by
-        simpa only [Array.length_toList, List.length_map] using congrArg List.length hone
-      simpa [hone, hsize] using hrun
+    | ok input =>
+      cases input with
+      | none => exact checkStreaming_accept hR hp facts h
+      | some own =>
+        have good : HomeGood R fs #[⟨m, w.home.frontier⟩] := by
+          intro md hmd
+          obtain ⟨f, r, a, hf, hv, hg⟩ := workerFacts_good facts md hmd
+          exact ⟨f, r, a, readFiles_rev hR (hp ▸ hf), hv, hg⟩
+        have hone := prepareBounded_ok good (CacheOK.roots hR (by rw [hp]; exact facts.values)) hfilled
+        rw [fillOf_roots hR, hp] at hone
+        simp only [ModelIO.pure_iff, Except.ok.injEq] at h
+        obtain ⟨memo, _, heq⟩ := resultInput h.1.symm
+        have hnd : NodupNames (streamEnv memo.input.ctx.toList) := by
+          rw [heq]
+          exact nodupNames_streamEnv facts.nodup
+        have hrun := memo.run hnd
+        rw [heq] at hrun
+        apply WorkerRan.accepted (maxNatSize := maxNatSizeDefault)
+        refine ⟨w, facts, ?_⟩
+        have hsize : own.size = w.own.size := by
+          simpa only [Array.length_toList, List.length_map] using congrArg List.length hone
+        simpa [hone, hsize] using hrun
 
 /-- Compose modular workers run against the current snapshot. Each worker's
 previous memo can originate on any snapshot, since the worker validates its
