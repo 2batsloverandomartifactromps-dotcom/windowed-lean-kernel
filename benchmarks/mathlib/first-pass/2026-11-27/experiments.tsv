@@ -1,0 +1,9 @@
+variant	wall_s	user_s	system_s	rss_KiB	instructions_user	cycles_user
+previous release	16.67	55.26	0.38	360600	590366033068	288178708366
+bottom layer direct, isolated	12.59	42.58	0.18	373788	565300315698	225316473047
+bottom two layers direct, isolated	15.94	52.74	0.25	363528	559795211512	274815231920
+single-entry substitution cache, isolated	16.14	53.92	0.23	364928	598026000186	282097841825
+alternate memoization by depth, isolated	27.54	73.38	0.89	365752	921417322511	378406205795
+combined with bottom layer direct	15.61	50.88	0.29	379984	552987035466	263856201042
+combined with bottom two layers direct	14.24	45.14	0.24	365308	546652535834	236578704110
+combined with shallow equality	16.60	52.99	0.72	379688	540296823596	273032534284

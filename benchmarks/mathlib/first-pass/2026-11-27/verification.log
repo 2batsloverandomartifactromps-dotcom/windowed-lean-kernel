@@ -1,0 +1,30 @@
+Lean 4.36.0, pinned con-leche bc6676101c488e21ce71a317b33905534d497e14
+
+make test (ordinary root checkout, exit 0)
+all replay checks passed
+all 12 incremental differential scenarios passed
+module graph verified fresh checks, sibling reuse, and invalidation
+packed expression IDs match the reference map
+shared DAG equality and packed-word collision checks passed
+
+./audit-kernel.sh (independent Nanoda; permitted axioms propext, Classical.choice, Quot.sound)
+Each result below counts declarations in its own exported closure. The closures overlap.
+WindowCheck — Checked 43155 declarations with no errors
+WindowGraph — Checked 46173 declarations with no errors
+WindowMemoBounds — Checked 3107 declarations with no errors
+WindowInputs.modelTee_capture alone — Checked 483 declarations with no errors
+
+Upstream tests/trust-surface.sh (exit 0)
+build and native surface: 2 files pinned (lakefile.lean, native/nat_hash.c)
+checker-io fence (textual): 13 modules reach the runtime only through CheckerIO
+process fence (textual): processes, kills and file writes only in ConLeche/Driver/Schedule/Run.lean
+one exit (textual): IO.Process.exit only in Main.lean, the code and the abort variables' 3; Main.lean declares only enableAbortOnNonlinear, flushStdoutStderr and main
+trust surface: 25 escapes in 7 allowlisted files (787 scanned); 0 outside the allowlist
+
+prepare-kernel.py integration fixture (exit 0)
+Verified pinned checkout, idempotence, old shipped patch, rejection of unrecognized edits before replacement, and partial-install recovery.
+
+Hardware counter wrapper smoke test (exit 0)
+Verified checker UID 1000, four/eight-worker setting forwarding, phase diagnostics, stack setting, cgroup identity and nonzero user-mode hardware counters.
+
+The normal root build of window-check matched the streamed worker binary measured in the full trials, SHA-256 1c9e74a217ae491d6a44d30dcffaf35133e1fd7e77b533af8a2775277d5ae00e.
