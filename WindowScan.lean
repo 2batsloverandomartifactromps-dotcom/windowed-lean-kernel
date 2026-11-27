@@ -1,0 +1,502 @@
+import ConLeche.Frontend.ExportC
+
+namespace WindowKernel
+open ConLeche.Frontend
+
+private theorem inBounds_of_byte {b : ByteArray} {i : USize} {c : UInt8}
+    (hc : byteAt b i = c) (hn : c ≠ 0) : i < b.usize := by
+  by_cases h : i < b.usize
+  · exact h
+  · exact False.elim (hn (hc.symm.trans (dite_eq_right h)))
+
+private theorem notWs_of_nonzero {b : ByteArray} {i : USize} {c : UInt8}
+    (hc : byteAt b i = c) (hw : isWs c = false) : skipWs b i = i := by
+  rw [skipWs]
+  split
+  · rename_i hb
+    rw [byteAt, dite_eq_left hb] at hc
+    simp [hc, hw]
+  · rfl
+
+private theorem usize_plus_one_gt {b : ByteArray} {i : USize}
+    (hi : i < b.usize) : i < i + 1 := by
+  rw [USize.lt_iff_toNat_lt, usizeStep b i hi]
+  omega
+
+private inductive DigitRun (b : ByteArray) (start : USize) (acc : UInt64) (budget : Nat)
+  | long
+  | short (value : UInt64) (next : USize)
+      (positions : start.toNat ≤ next.toNat ∧ next.toNat - start.toNat ≤ budget)
+      (end_eq : skipDigits b start = next)
+      (value_eq : readNat64 b start next acc = value)
+
+private theorem skipDigits_stop {b : ByteArray} {i : USize}
+    (h : isDigit (byteAt b i) = false) : skipDigits b i = i := by
+  rw [skipDigits]
+  split
+  · rename_i hb
+    rw [byteAt, dite_eq_left hb] at h
+    simp [h]
+  · rfl
+
+private theorem readNat64_stop (b : ByteArray) (i : USize) (acc : UInt64) :
+    readNat64 b i i acc = acc := by
+  rw [readNat64]
+  split <;> simp
+
+private def scanDigits (b : @& ByteArray) (start : USize) (initial : UInt64)
+    (limit : Nat) (i : USize) (acc : UInt64) (left : UInt8)
+    (progress : start.toNat ≤ i.toNat)
+    (length : i.toNat - start.toNat + left.toNat ≤ limit)
+    (end_eq : skipDigits b start = skipDigits b i)
+    (value_eq : ∀ e, i ≤ e → readNat64 b start e initial = readNat64 b i e acc) :
+    DigitRun b start initial limit :=
+  if h : i < b.usize then
+    let c := b.uget i (usizeInBounds b i h)
+    if hd : isDigit c = true then
+      if hl : 0 < left then
+        let next := i + 1
+        let value := acc * 10 + (c - 48).toUInt64
+        have hs : next.toNat = i.toNat + 1 := usizeStep b i h
+        have hleft : (left - 1).toNat = left.toNat - 1 :=
+          UInt8.toNat_sub_of_le _ _ hl
+        scanDigits b start initial limit next value (left - 1) (by omega)
+          (by rw [hleft]; have := UInt8.lt_iff_toNat_lt.mp hl; omega)
+          (by rw [end_eq, skipDigits, dite_eq_left h, ite_eq_left hd])
+          (by
+            intro e he
+            have hi := USize.lt_of_lt_of_le (usize_plus_one_gt h) he
+            rw [value_eq e (USize.le_of_lt hi), readNat64, dite_eq_left h, ite_eq_left hi])
+      else .long
+    else
+      .short acc i (by omega)
+        (end_eq.trans (skipDigits_stop (by rw [byteAt, dite_eq_left h]; simpa using hd)))
+        ((value_eq i (USize.le_refl _)).trans (readNat64_stop b i acc))
+  else
+    .short acc i (by omega)
+      (end_eq.trans (skipDigits_stop (by rw [byteAt, dite_eq_right h]; decide)))
+      ((value_eq i (USize.le_refl _)).trans (readNat64_stop b i acc))
+termination_by left.toNat
+decreasing_by
+  rw [hleft]
+  have := UInt8.lt_iff_toNat_lt.mp hl
+  omega
+
+private inductive Number (b : ByteArray) (start : USize)
+  | fallback
+  | found (value : Nat) (next : USize)
+      (advances : start < next) (end_eq : numEnd b start = next)
+      (value_eq : readNatAt b start next = value)
+
+private def scanNumber (b : @& ByteArray) (i : USize) : Number b i :=
+  match scanDigits b i 0 18 i 0 18 (by omega)
+      (by rw [Nat.sub_self, Nat.zero_add]; decide) rfl (fun _ _ => rfl) with
+  | .long => .fallback
+  | .short value next pos hend hval =>
+    if ha : i < next then
+      if hz : byteAt b i == 48 && next != i + 1 then .fallback
+      else
+        .found value.toNat next ha
+          (by
+            have hn : next ≠ i := fun h => by simp [h] at ha
+            simp [numEnd, hend, hn, hz])
+          (by
+            have hle : i ≤ next := USize.le_iff_toNat_le.mpr pos.1
+            have hs : next - i ≤ 18 := by
+              simpa [USize.le_iff_toNat_le, USize.toNat_sub_of_le next i hle] using pos.2
+            simp [readNatAt, hs, hval])
+    else .fallback
+
+private theorem get_eq_byteAt {b : ByteArray} {i : USize} (hi : i < b.usize) :
+    b.uget i (usizeInBounds b i hi) = byteAt b i := by
+  rw [byteAt, dite_eq_left hi]
+
+private theorem keyEnd_char {b : ByteArray} {i : USize} {c : UInt8}
+    (hc : byteAt b i = c) (hn : c ≠ 0) (hquote : (c == 34) = false)
+    (hvalid : (decide (c < 32) || c == 92) = false) :
+    keyEnd b i = keyEnd b (i + 1) := by
+  have hi := inBounds_of_byte hc hn
+  rw [keyEnd, dite_eq_left hi, get_eq_byteAt hi, hc]
+  simp [hquote, hvalid]
+
+private theorem keyEnd_quote {b : ByteArray} {i : USize}
+    (h : byteAt b i = 34) : keyEnd b i = i := by
+  have hi := inBounds_of_byte h (by decide)
+  rw [keyEnd, dite_eq_left hi, get_eq_byteAt hi, h]
+  rfl
+
+private theorem number_notWs {b : ByteArray} {i e : USize}
+    (h : numEnd b i = e) (ha : i < e) : skipWs b i = i := by
+  have hd : isDigit (byteAt b i) = true := by
+    cases hd : isDigit (byteAt b i) with
+    | true => rfl
+    | false =>
+      have he : i = e := by simpa [numEnd, skipDigits_stop hd] using h
+      exact False.elim (by simp [← he] at ha)
+  apply notWs_of_nonzero rfl
+  simp only [isDigit, Bool.and_eq_true, decide_eq_true_eq, UInt8.le_iff_toNat_le] at hd
+  simp only [isWs, Bool.or_eq_false_iff, beq_eq_false_iff_ne, ne_eq]
+  refine ⟨⟨?_, ?_⟩, ?_⟩ <;> intro he <;> rw [he] at hd
+  · exact (by decide : ¬ 48 ≤ 32) hd.1
+  · exact (by decide : ¬ 48 ≤ 9) hd.1
+  · exact (by decide : ¬ 48 ≤ 13) hd.1
+
+@[inline] private def room (b : @& ByteArray) (i dist : USize) : Bool :=
+  i ≤ b.usize && dist < b.usize - i
+
+private theorem room_nat {b : ByteArray} {i dist : USize}
+    (h : room b i dist = true) : i.toNat + dist.toNat < b.usize.toNat := by
+  simp only [room, Bool.and_eq_true, decide_eq_true_eq] at h
+  have hi := USize.le_iff_toNat_le.mp h.1
+  have hd := USize.lt_iff_toNat_lt.mp h.2
+  rw [USize.toNat_sub_of_le _ _ h.1] at hd
+  omega
+
+private theorem offset_nat {b : ByteArray} {i dist : USize}
+    (h : i.toNat + dist.toNat < b.usize.toNat) :
+    (i + dist).toNat = i.toNat + dist.toNat := by
+  rw [USize.toNat_add]
+  exact Nat.mod_eq_of_lt (Nat.lt_trans h b.usize.toNat_lt_size)
+
+private theorem offset_lt {b : ByteArray} {i a d : USize}
+    (hd : i.toNat + d.toNat < b.usize.toNat) (h : a.toNat < d.toNat) :
+    i + a < i + d := by
+  rw [USize.lt_iff_toNat_lt, offset_nat hd,
+    offset_nat (show i.toNat + a.toNat < b.usize.toNat by omega)]
+  omega
+
+private theorem nonzero_of_lt {i j : USize} (h : i < j) : j ≠ 0 := by
+  intro he
+  simp [he] at h
+
+private theorem add_sub_offset (p n : USize) : p + (1 + n) - (p + 1) = n := by
+  rw [← USize.add_assoc, USize.add_comm (p + 1), USize.add_sub_cancel]
+
+private theorem usize_literal_add (n m : Nat) :
+    (OfNat.ofNat n : USize) + OfNat.ofNat m = OfNat.ofNat (n + m) :=
+  USize.toBitVec_inj.1 (BitVec.ofNat_add_ofNat n m)
+
+private theorem usize_literal_nat (n : Nat) (h : n < 4294967296) :
+    (OfNat.ofNat n : USize).toNat = n := USize.toNat_ofNat_of_lt_32 h
+
+private structure ExactKey (b : ByteArray) (p q v : USize) (kind : Key) : Prop where
+  quote : byteAt b p = 34
+  end_eq : keyEnd b (p + 1) = q
+  end_nonzero : q ≠ 0
+  value_eq : valueAt b p q = v
+  advances : p < v
+  key_eq : keyAt b p (q - (p + 1)) = kind
+
+private theorem keyValue {b : ByteArray} {p q : USize}
+    (hc : byteAt b (q + 1) = 58) (hv : skipWs b (q + 1 + 1) = q + 1 + 1) :
+    valueAt b p q = q + 1 + 1 := by
+  simpa [valueAt, notWs_of_nonzero hc (by decide), hc] using hv
+
+private theorem knownKey3 {b : ByteArray} {i : USize} {kind : Key}
+    {a c d : UInt8}
+    (h : byteAt b i = 34) (ha : byteAt b (i + 1) = a)
+    (hc : byteAt b (i + 2) = c) (hd : byteAt b (i + 3) = d)
+    (hq : byteAt b (i + 4) = 34) (hcolon : byteAt b (i + 5) = 58)
+    (hw : skipWs b (i + 6) = i + 6)
+    (hroom : i.toNat + 6 < b.usize.toNat)
+    (hvalid : ∀ x ∈ [a, c, d], x ≠ 0 ∧ (x == 34) = false ∧
+      (decide (x < 32) || x == 92) = false)
+    (hk : keyAt b i 3 = kind) : ExactKey b i (i + 4) (i + 6) kind := by
+  have ha' := hvalid a (by simp)
+  have hc' := hvalid c (by simp)
+  have hd' := hvalid d (by simp)
+  have hroom' : i.toNat + (4 : USize).toNat < b.usize.toNat := by
+    rw [usize_literal_nat 4 (by decide)]
+    omega
+  refine ⟨h, ?_, ?_, ?_, ?_, ?_⟩
+  · have h1 := keyEnd_char ha ha'.1 ha'.2.1 ha'.2.2
+    have h2 := keyEnd_char hc hc'.1 hc'.2.1 hc'.2.2
+    have h3 := keyEnd_char hd hd'.1 hd'.2.1 hd'.2.2
+    rw [USize.add_assoc, usize_literal_add 1 1] at h1
+    rw [USize.add_assoc, usize_literal_add 2 1] at h2
+    rw [USize.add_assoc, usize_literal_add 3 1] at h3
+    exact h1.trans (h2.trans (h3.trans (keyEnd_quote hq)))
+  · apply nonzero_of_lt (i := i + 0)
+    exact offset_lt hroom' (by rw [usize_literal_nat 0 (by decide), usize_literal_nat 4 (by decide)]; decide)
+  · have h := keyValue (b := b) (p := i) (q := i + 4)
+    simp only [USize.add_assoc, usize_literal_add 4 1, usize_literal_add 5 1, Nat.reduceAdd] at h
+    exact h hcolon hw
+  · simpa only [USize.add_zero] using
+      (offset_lt (a := 0) (d := 6) (by rwa [usize_literal_nat 6 (by decide)])
+        (by rw [usize_literal_nat 0 (by decide), usize_literal_nat 6 (by decide)]; decide))
+  · have h := add_sub_offset i 3
+    rw [usize_literal_add 1 3] at h
+    rw [h]
+    exact hk
+
+private theorem knownKey2 {b : ByteArray} {i : USize} {kind : Key} {a c : UInt8}
+    (h : byteAt b i = 34) (ha : byteAt b (i + 1) = a)
+    (hc : byteAt b (i + 2) = c) (hq : byteAt b (i + 3) = 34)
+    (hcolon : byteAt b (i + 4) = 58) (hw : skipWs b (i + 5) = i + 5)
+    (hroom : i.toNat + 5 < b.usize.toNat)
+    (hvalid : ∀ x ∈ [a, c], x ≠ 0 ∧ (x == 34) = false ∧
+      (decide (x < 32) || x == 92) = false)
+    (hk : keyAt b i 2 = kind) : ExactKey b i (i + 3) (i + 5) kind := by
+  have ha' := hvalid a (by simp)
+  have hc' := hvalid c (by simp)
+  have hroom' : i.toNat + (3 : USize).toNat < b.usize.toNat := by
+    rw [usize_literal_nat 3 (by decide)]
+    omega
+  refine ⟨h, ?_, ?_, ?_, ?_, ?_⟩
+  · have h1 := keyEnd_char ha ha'.1 ha'.2.1 ha'.2.2
+    have h2 := keyEnd_char hc hc'.1 hc'.2.1 hc'.2.2
+    rw [USize.add_assoc, usize_literal_add 1 1] at h1
+    rw [USize.add_assoc, usize_literal_add 2 1] at h2
+    exact h1.trans (h2.trans (keyEnd_quote hq))
+  · apply nonzero_of_lt (i := i + 0)
+    exact offset_lt hroom' (by rw [usize_literal_nat 0 (by decide), usize_literal_nat 3 (by decide)]; decide)
+  · have h := keyValue (b := b) (p := i) (q := i + 3)
+    simp only [USize.add_assoc, usize_literal_add 3 1, usize_literal_add 4 1, Nat.reduceAdd] at h
+    exact h hcolon hw
+  · simpa only [USize.add_zero] using
+      (offset_lt (a := 0) (d := 5) (by rwa [usize_literal_nat 5 (by decide)])
+        (by rw [usize_literal_nat 0 (by decide), usize_literal_nat 5 (by decide)]; decide))
+  · have h := add_sub_offset i 2
+    rw [usize_literal_add 1 2] at h
+    rw [h]
+    exact hk
+
+private theorem unequal_of_lt {i j : USize} (h : i < j) : j ≠ i := by
+  intro he
+  simp [he] at h
+
+private theorem scanApp_arg {b : ByteArray} {p q v e : USize} {arg : Nat}
+    (key : ExactKey b p q v .kArg) (ha : v < e) (he : numEnd b v = e)
+    (hv : readNatAt b v e = arg) :
+    scanAppExprLoop b p true 0 0 0 = scanAppExprLoop b e false 1 arg 0 := by
+  have h := inBounds_of_byte key.quote (by decide)
+  rw [scanAppExprLoop, dite_eq_left h, get_eq_byteAt h, key.quote]
+  simp +decide [key.end_eq, key.end_nonzero, key.value_eq, unequal_of_lt key.advances,
+    key.key_eq, he, hv, unequal_of_lt ha, USize.lt_trans key.advances ha]
+
+private theorem scanApp_fn {b : ByteArray} {p q v e : USize} {arg fn : Nat}
+    (key : ExactKey b p q v .kFn) (ha : v < e) (he : numEnd b v = e)
+    (hv : readNatAt b v e = fn) :
+    scanAppExprLoop b p true 1 arg 0 = scanAppExprLoop b e false 3 arg fn := by
+  have h := inBounds_of_byte key.quote (by decide)
+  rw [scanAppExprLoop, dite_eq_left h, get_eq_byteAt h, key.quote]
+  simp +decide [key.end_eq, key.end_nonzero, key.value_eq, unequal_of_lt key.advances,
+    key.key_eq, he, hv, unequal_of_lt ha, USize.lt_trans key.advances ha]
+
+private theorem scanApp_comma {b : ByteArray} {p : USize} {arg : Nat}
+    (hc : byteAt b p = 44) :
+    scanAppExprLoop b p false 1 arg 0 = scanAppExprLoop b (p + 1) true 1 arg 0 := by
+  have h := inBounds_of_byte hc (by decide)
+  rw [scanAppExprLoop, dite_eq_left h, get_eq_byteAt h, hc]
+  rfl
+
+private theorem scanApp_close {b : ByteArray} {p : USize} {arg fn : Nat}
+    (hc : byteAt b p = 125) :
+    scanAppExprLoop b p false 3 arg fn = .ok (.app fn arg) (p + 1) := by
+  have h := inBounds_of_byte hc (by decide)
+  rw [scanAppExprLoop, dite_eq_left h, get_eq_byteAt h, hc]
+  rfl
+
+private theorem scanLine_app {b : ByteArray} {p q v e : USize} {fn arg : Nat}
+    (key : ExactKey b p q v .kApp) (ha : v < e)
+    (hscan : scanAppExpr b v = .ok (.app fn arg) e) :
+    scanLineLoop b p true 0 0 .absent = scanLineLoop b e false 0 0 (.expr (.app fn arg)) := by
+  have h := inBounds_of_byte key.quote (by decide)
+  rw [scanLineLoop.eq_def b p, dite_eq_left h, get_eq_byteAt h, key.quote]
+  simp +decide [key.end_eq, key.end_nonzero, key.value_eq, unequal_of_lt key.advances,
+    key.key_eq, hscan, USize.lt_trans key.advances ha]
+
+private theorem scanLine_ie {b : ByteArray} {p q v e : USize} {fn arg id : Nat}
+    (key : ExactKey b p q v .kIe) (ha : v < e) (he : numEnd b v = e)
+    (hv : readNatAt b v e = id) :
+    scanLineLoop b p true 0 0 (.expr (.app fn arg)) =
+      scanLineLoop b e false 3 id (.expr (.app fn arg)) := by
+  have h := inBounds_of_byte key.quote (by decide)
+  rw [scanLineLoop.eq_def b p, dite_eq_left h, get_eq_byteAt h, key.quote]
+  simp +decide [key.end_eq, key.end_nonzero, key.value_eq, unequal_of_lt key.advances,
+    key.key_eq, he, hv, unequal_of_lt ha, USize.lt_trans key.advances ha]
+
+private theorem scanLine_comma {b : ByteArray} {p : USize} {fn arg : Nat}
+    (hc : byteAt b p = 44) :
+    scanLineLoop b p false 0 0 (.expr (.app fn arg)) =
+      scanLineLoop b (p + 1) true 0 0 (.expr (.app fn arg)) := by
+  have h := inBounds_of_byte hc (by decide)
+  rw [scanLineLoop.eq_def b p, dite_eq_left h, get_eq_byteAt h, hc]
+  rfl
+
+private theorem scanLine_close {b : ByteArray} {p : USize} {id fn arg : Nat}
+    (hc : byteAt b p = 125) :
+    scanLineLoop b p false 3 id (.expr (.app fn arg)) = .ok (.expr id (.app fn arg)) (p + 1) := by
+  have h := inBounds_of_byte hc (by decide)
+  rw [scanLineLoop.eq_def b p, dite_eq_left h, get_eq_byteAt h, hc]
+  rfl
+
+private theorem keyAt_app {b : ByteArray} {p : USize}
+    (h1 : byteAt b (p + 1) = 97) (h2 : byteAt b (p + 2) = 112)
+    (h3 : byteAt b (p + 3) = 112) : keyAt b p 3 = .kApp := by
+  simp +decide [keyAt, lit2, USize.add_assoc, usize_literal_add 1 1, usize_literal_add 2 1,
+    h1, h2, h3]
+
+private theorem keyAt_arg {b : ByteArray} {p : USize}
+    (h1 : byteAt b (p + 1) = 97) (h2 : byteAt b (p + 2) = 114)
+    (h3 : byteAt b (p + 3) = 103) : keyAt b p 3 = .kArg := by
+  simp +decide [keyAt, lit2, USize.add_assoc, usize_literal_add 1 1, usize_literal_add 2 1,
+    h1, h2, h3]
+
+private theorem keyAt_fn {b : ByteArray} {p : USize}
+    (h1 : byteAt b (p + 1) = 102) (h2 : byteAt b (p + 2) = 110) :
+    keyAt b p 2 = .kFn := by
+  simp +decide [keyAt, lit1, USize.add_assoc, usize_literal_add 1 1, h1, h2]
+
+private theorem keyAt_ie {b : ByteArray} {p : USize}
+    (h1 : byteAt b (p + 1) = 105) (h2 : byteAt b (p + 2) = 101) :
+    keyAt b p 2 = .kIe := by
+  simp +decide [keyAt, lit1, USize.add_assoc, usize_literal_add 1 1, h1, h2]
+
+private theorem subroom {b : ByteArray} {p : USize} {a d : Nat}
+    (hd : p.toNat + (a + d) < b.usize.toNat) (ha : a < 4294967296) :
+    (p + OfNat.ofNat a).toNat + d < b.usize.toNat := by
+  have h : p.toNat + (OfNat.ofNat a : USize).toNat < b.usize.toNat := by
+    rw [usize_literal_nat a ha]
+    omega
+  rw [offset_nat h, usize_literal_nat a ha]
+  omega
+
+@[inline] private def appStart (b : @& ByteArray) (p : USize) : Bool :=
+  byteAt b (p + 2) == 97 &&
+  byteAt b p == 123 && lit6 b (p + 1) 34 97 112 112 34 58 &&
+  byteAt b (p + 7) == 123 && lit6 b (p + 8) 34 97 114 103 34 58
+
+@[inline] private def appFn (b : @& ByteArray) (p : USize) : Bool :=
+  byteAt b p == 44 && lit5 b (p + 1) 34 102 110 34 58
+
+@[inline] private def appId (b : @& ByteArray) (p : USize) : Bool :=
+  lit2 b p 125 44 && lit5 b (p + 2) 34 105 101 34 58
+
+private theorem appStart_sound {b : ByteArray} {p e : USize}
+    (hbytes : appStart b p = true) (hroom : room b p 14 = true)
+    (ha : p + 14 < e) (he : numEnd b (p + 14) = e) :
+    byteAt b p = 123 ∧ byteAt b (p + 7) = 123 ∧
+      ExactKey b (p + 1) (p + 1 + 4) (p + 7) .kApp ∧
+      ExactKey b (p + 8) (p + 8 + 4) (p + 14) .kArg := by
+  simp only [appStart, lit6, Bool.and_eq_true, beq_iff_eq] at hbytes
+  obtain ⟨⟨⟨⟨_, h0⟩, hApp⟩, h7⟩, hArg⟩ := hbytes
+  obtain ⟨⟨⟨⟨⟨hq, h1⟩, h2⟩, h3⟩, hq'⟩, hc⟩ := hApp
+  obtain ⟨⟨⟨⟨⟨hq2, h1'⟩, h2'⟩, h3'⟩, hq2'⟩, hc2⟩ := hArg
+  have hr := room_nat hroom
+  rw [usize_literal_nat 14 (by decide)] at hr
+  refine ⟨h0, h7, ?_, ?_⟩
+  · have hw := notWs_of_nonzero h7 (by decide)
+    have hw' : skipWs b (p + 1 + 6) = p + 1 + 6 := by
+      rwa [USize.add_assoc, usize_literal_add 1 6]
+    have hk := knownKey3 hq h1 h2 h3 hq' hc hw'
+      (subroom (b := b) (p := p) (a := 1) (d := 6) (by omega) (by decide))
+      (by intro x hx; simp only [List.mem_cons, List.not_mem_nil, or_false] at hx; rcases hx with rfl | rfl | rfl <;> decide)
+      (keyAt_app h1 h2 h3)
+    rw [USize.add_assoc (b := (1 : USize)) (c := (6 : USize)), usize_literal_add 1 6] at hk
+    exact hk
+  · have hw := number_notWs he ha
+    have hw' : skipWs b (p + 8 + 6) = p + 8 + 6 := by
+      rwa [USize.add_assoc, usize_literal_add 8 6]
+    have hk := knownKey3 hq2 h1' h2' h3' hq2' hc2 hw'
+      (subroom (b := b) (p := p) (a := 8) (d := 6) (by omega) (by decide))
+      (by intro x hx; simp only [List.mem_cons, List.not_mem_nil, or_false] at hx; rcases hx with rfl | rfl | rfl <;> decide)
+      (keyAt_arg h1' h2' h3')
+    rw [USize.add_assoc (b := (8 : USize)) (c := (6 : USize)), usize_literal_add 8 6] at hk
+    exact hk
+
+private theorem appFn_sound {b : ByteArray} {p e : USize}
+    (hbytes : appFn b p = true) (hroom : room b p 6 = true)
+    (ha : p + 6 < e) (he : numEnd b (p + 6) = e) :
+    byteAt b p = 44 ∧ ExactKey b (p + 1) (p + 1 + 3) (p + 6) .kFn := by
+  simp only [appFn, lit5, Bool.and_eq_true, beq_iff_eq] at hbytes
+  obtain ⟨hc, hFn⟩ := hbytes
+  obtain ⟨⟨⟨⟨hq, h1⟩, h2⟩, hq'⟩, hcolon⟩ := hFn
+  have hr := room_nat hroom
+  rw [usize_literal_nat 6 (by decide)] at hr
+  have hw := number_notWs he ha
+  have hw' : skipWs b (p + 1 + 5) = p + 1 + 5 := by
+    rwa [USize.add_assoc, usize_literal_add 1 5]
+  have hk := knownKey2 hq h1 h2 hq' hcolon hw'
+    (subroom (b := b) (p := p) (a := 1) (d := 5) (by omega) (by decide))
+    (by intro x hx; simp only [List.mem_cons, List.not_mem_nil, or_false] at hx; rcases hx with rfl | rfl <;> decide)
+    (keyAt_fn h1 h2)
+  rw [USize.add_assoc (b := (1 : USize)) (c := (5 : USize)), usize_literal_add 1 5] at hk
+  exact ⟨hc, hk⟩
+
+private theorem appId_sound {b : ByteArray} {p e : USize}
+    (hbytes : appId b p = true) (hroom : room b p 7 = true)
+    (ha : p + 7 < e) (he : numEnd b (p + 7) = e) :
+    byteAt b p = 125 ∧ byteAt b (p + 1) = 44 ∧
+      ExactKey b (p + 2) (p + 2 + 3) (p + 7) .kIe := by
+  simp only [appId, lit2, lit5, Bool.and_eq_true, beq_iff_eq] at hbytes
+  obtain ⟨⟨hclose, hc⟩, hId⟩ := hbytes
+  obtain ⟨⟨⟨⟨hq, h1⟩, h2⟩, hq'⟩, hcolon⟩ := hId
+  have hr := room_nat hroom
+  rw [usize_literal_nat 7 (by decide)] at hr
+  have hw := number_notWs he ha
+  have hw' : skipWs b (p + 2 + 5) = p + 2 + 5 := by
+    rwa [USize.add_assoc, usize_literal_add 2 5]
+  have hk := knownKey2 hq h1 h2 hq' hcolon hw'
+    (subroom (b := b) (p := p) (a := 2) (d := 5) (by omega) (by decide))
+    (by intro x hx; simp only [List.mem_cons, List.not_mem_nil, or_false] at hx; rcases hx with rfl | rfl <;> decide)
+    (keyAt_ie h1 h2)
+  rw [USize.add_assoc (b := (2 : USize)) (c := (5 : USize)), usize_literal_add 2 5] at hk
+  exact ⟨hclose, hc, hk⟩
+
+private theorem canonicalApp_sound {b : ByteArray} {p a f e : USize} {arg fn id : Nat}
+    (hstart : appStart b p = true) (hrStart : room b p 14 = true)
+    (ha : p + 14 < a) (hea : numEnd b (p + 14) = a) (hva : readNatAt b (p + 14) a = arg)
+    (hfn : appFn b a = true) (hrFn : room b a 6 = true)
+    (hf : a + 6 < f) (hef : numEnd b (a + 6) = f) (hvf : readNatAt b (a + 6) f = fn)
+    (hid : appId b f = true) (hrId : room b f 7 = true)
+    (hi : f + 7 < e) (hei : numEnd b (f + 7) = e) (hvi : readNatAt b (f + 7) e = id)
+    (hend : lit2 b e 125 10 = true) :
+    scanLineFwd b p = .ok (.expr id (.app fn arg)) (e + 1 + 1) := by
+  obtain ⟨hopen, happ, appKey, argKey⟩ := appStart_sound hstart hrStart ha hea
+  obtain ⟨hcomma, fnKey⟩ := appFn_sound hfn hrFn hf hef
+  obtain ⟨hclose, hcomma', idKey⟩ := appId_sound hid hrId hi hei
+  obtain ⟨he, hn⟩ := (show byteAt b e = 125 ∧ byteAt b (e + 1) = 10 by
+    simpa only [lit2, Bool.and_eq_true, beq_iff_eq] using hend)
+  have happScan : scanAppExpr b (p + 7) = .ok (.app fn arg) (f + 1) := by
+    unfold scanAppExpr
+    simp only [happ, beq_self_eq_true, ite_true, USize.add_assoc, usize_literal_add 7 1,
+      Nat.reduceAdd]
+    rw [scanApp_arg argKey ha hea hva, scanApp_comma hcomma, scanApp_fn fnKey hf hef hvf,
+      scanApp_close hclose]
+  have happStep : p + 7 < p + 8 := by
+    have hp := usize_plus_one_gt (inBounds_of_byte happ (by decide))
+    simpa only [USize.add_assoc, usize_literal_add 7 1, Nat.reduceAdd] using hp
+  have hAppAdvances : p + 7 < f + 1 :=
+    USize.lt_trans happStep <| USize.lt_trans argKey.advances <|
+      USize.lt_trans ha <| USize.lt_trans (usize_plus_one_gt (inBounds_of_byte hcomma (by decide))) <|
+      USize.lt_trans fnKey.advances <|
+      USize.lt_trans hf (usize_plus_one_gt (inBounds_of_byte hclose (by decide)))
+  have hline : scanLineLoop b (p + 1) true 0 0 .absent =
+      .ok (.expr id (.app fn arg)) (e + 1) := by
+    rw [scanLine_app appKey hAppAdvances happScan, scanLine_comma hcomma',
+      USize.add_assoc f 1 1, usize_literal_add 1 1, scanLine_ie idKey hi hei hvi, scanLine_close he]
+  have hp := inBounds_of_byte hopen (by decide)
+  simpa +decide [scanLineFwd, notWs_of_nonzero hopen (by decide), hopen, hline,
+    notWs_of_nonzero hn (by decide), hn] using hp
+
+/-- A recognized canonical row carries the corresponding result from the general scanner.
+Rows outside this byte layout or with more than eighteen digits in a field use that scanner. -/
+inductive CanonicalApp (b : ByteArray) (start : USize) where
+  | fallback
+  | found (id fn arg : Nat) (next : USize)
+      (sound : scanLineFwd b start = .ok (.expr id (.app fn arg)) next)
+
+def scanCanonicalApp (b : @& ByteArray) (p : USize) : CanonicalApp b p := Id.run do
+  if hs : appStart b p = true ∧ room b p 14 = true then
+    let .found arg a ha hea hva := scanNumber b (p + 14) | return .fallback
+    if hn : appFn b a = true ∧ room b a 6 = true then
+      let .found fn f hf hef hvf := scanNumber b (a + 6) | return .fallback
+      if hd : appId b f = true ∧ room b f 7 = true then
+        let .found id e hi hei hvi := scanNumber b (f + 7) | return .fallback
+        if he : lit2 b e 125 10 = true then
+          return .found id fn arg (e + 1 + 1)
+            (canonicalApp_sound hs.1 hs.2 ha hea hva hn.1 hn.2 hf hef hvf hd.1 hd.2 hi hei hvi he)
+  return .fallback
+
+end WindowKernel

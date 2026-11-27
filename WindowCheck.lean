@@ -1,5 +1,6 @@
 import WindowKernel
 import LiveRoots
+import WindowScan
 import ConLeche.Driver.Run
 import ConLeche.Frontend.Prelude
 import ConLeche.Verify.Cached.Justify
@@ -63,16 +64,21 @@ private partial def scanWindow (b : @& ByteArray) (i stop : USize) (line : Nat)
     (symbols : StateD) (base : Nat) (recent : Array Expr) (carried : LiveRoots) :
     Except String (Nat × InputTables) := do
   if i >= stop then return (line, ⟨symbols, base, recent, carried⟩)
+  if let .found id fn arg j _ := scanCanonicalApp b i then
+    if line == 0 then throw s!"misplaced record at line {line+1}"
+    if j == 0 || j <= i || j > stop then throw s!"unterminated line at {line+1}"
+    if h : id = base + recent.size ∧ base ≤ fn ∧ base ≤ arg ∧
+        fn - base < recent.size ∧ arg - base < recent.size then
+      let recent := pushRecentApp base recent fn arg h.2.2.2.1 h.2.2.2.2
+      return ← scanWindow b j stop (line+1) symbols base recent carried
+    match consume ⟨symbols, base, recent, carried⟩ (.expr id (.app fn arg)) with
+    | .error msg => throw s!"line {line+1}: {msg}"
+    | .ok s => return ← scanWindow b j stop (line+1) s.symbols s.base s.recent s.carried
   match scanLineFwd b i with
   | .err e => throw s!"line {line+1}: {e.render}"
   | .ok r j =>
     if !r.placed (line == 0) then throw s!"misplaced record at line {line+1}"
     if j == 0 || j <= i || j > stop then throw s!"unterminated line at {line+1}"
-    if let .expr id (.app fn arg) := r then
-      if h : id = base + recent.size ∧ base ≤ fn ∧ base ≤ arg ∧
-          fn - base < recent.size ∧ arg - base < recent.size then
-        let recent := pushRecentApp base recent fn arg h.2.2.2.1 h.2.2.2.2
-        return ← scanWindow b j stop (line+1) symbols base recent carried
     match consume ⟨symbols, base, recent, carried⟩ r with
     | .error msg => throw s!"line {line+1}: {msg}"
     | .ok s => scanWindow b j stop (line+1) s.symbols s.base s.recent s.carried
