@@ -175,6 +175,10 @@ def main():
             run(False, f"line 11: undefined expression {fn.decode()}")
         append_app(canonical, carried=(0, 1))
         run(True, "justified axiom windowIdentity")
+        append_app(b'{"bvar":0,"ie":7}\n'
+                   b'{"app":{"arg":7,"fn":0},"ie":8}\n'
+                   b'{"app":{"arg":0,"fn":7},"ie":9}\n', carried=(0,))
+        run(True, "justified axiom windowIdentity")
         append_app(canonical, carried=(1,))
         run(False, "line 11: evicted expression 0 is needed again")
 

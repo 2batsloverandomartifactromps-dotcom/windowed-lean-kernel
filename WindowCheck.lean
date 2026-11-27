@@ -86,15 +86,15 @@ structure InputTables where
   recent : Array Expr := #[]
   carried : LiveRoots := {}
 
+@[inline] private def findExpr? (base : Nat) (recent : @& Array Expr) (carried : @& LiveRoots)
+    (id : Nat) : Option Expr :=
+  if id < base then carried.find? id else recent[id-base]?
+
 @[inline] def InputTables.expr (s : @& InputTables) (i : Nat) : Except String Expr :=
-  if i < s.base then
-    match s.carried.find? i with
-    | some e => .ok e
-    | none => .error s!"evicted expression {i} is needed again"
-  else
-    match s.recent[i-s.base]? with
-    | some e => .ok e
-    | none => .error s!"undefined expression {i}"
+  match findExpr? s.base s.recent s.carried i with
+  | some e => .ok e
+  | none => .error (if i < s.base then s!"evicted expression {i} is needed again"
+      else s!"undefined expression {i}")
 
 @[inline] def InputTables.lookups (s : @& InputTables) : Lk String :=
   ⟨s.symbols.name, s.symbols.level, s.expr⟩
@@ -113,21 +113,17 @@ private def consume (s : InputTables) (r : LineRec) : Except String InputTables 
     | .inr v => throw s!"{v.toError}"
   | .header | .blank => return s
 
-@[inline] private def pushRecentApp (base : Nat) (recent : Array Expr) (fn arg : Nat)
-    (hf : fn - base < recent.size) (ha : arg - base < recent.size) : Array Expr :=
-  recent.push (Expr.mkApp recent[fn - base] recent[arg - base])
-
-theorem WindowKernel.consume_recentApp (s : InputTables) (i fn arg : Nat)
-    (hi : i = s.base + s.recent.size) (hfn : s.base ≤ fn) (harg : s.base ≤ arg)
-    (hf : fn - s.base < s.recent.size) (ha : arg - s.base < s.recent.size) :
+theorem WindowKernel.consume_app (s : InputTables) (i fn arg : Nat) (f a : Expr)
+    (hi : i = s.base + s.recent.size)
+    (hf : findExpr? s.base s.recent s.carried fn = some f)
+    (ha : findExpr? s.base s.recent s.carried arg = some a) :
     consume s (.expr i (.app fn arg)) =
-      .ok { s with recent := pushRecentApp s.base s.recent fn arg hf ha } := by
-  simp [consume, hi, exprOf, exprOfF, InputTables.lookups, InputTables.expr, pushRecentApp,
-    Nat.not_lt_of_ge hfn, Nat.not_lt_of_ge harg, getElem?_pos, hf, ha]
+      .ok { s with recent := s.recent.push (Expr.mkApp f a) } := by
+  simp [consume, hi, exprOf, exprOfF, InputTables.lookups, InputTables.expr, hf, ha]
   rfl
 
-/-- Keep the recent array separate while scanning. Applications whose two children
-are in that array use the same constructor as `consume`, with direct indexed reads. -/
+/-- Keep the recent array separate while scanning. The canonical path can
+append directly once both children have been found in the input tables. -/
 private partial def scanWindow (b : @& ByteArray) (i stop : USize) (line offset : Nat)
     (symbols : StateD) (base : Nat) (recent : Array Expr) (carried : LiveRoots) :
     Except String (Nat × InputTables) := do
@@ -135,10 +131,11 @@ private partial def scanWindow (b : @& ByteArray) (i stop : USize) (line offset 
   if let .found id fn arg j _ := scanCanonicalApp b i then
     if line == 0 then throw s!"misplaced record at line {line+1}"
     if j == 0 || j <= i || j > stop then throw s!"unterminated line at {line+1}"
-    if h : id = base + recent.size ∧ base ≤ fn ∧ base ≤ arg ∧
-        fn - base < recent.size ∧ arg - base < recent.size then
-      let recent := pushRecentApp base recent fn arg h.2.2.2.1 h.2.2.2.2
-      return ← scanWindow b j stop (line+1) offset symbols base recent carried
+    if id == base + recent.size then
+      if let some f := findExpr? base recent carried fn then
+        if let some a := findExpr? base recent carried arg then
+          let recent := recent.push (Expr.mkApp f a)
+          return ← scanWindow b j stop (line+1) offset symbols base recent carried
     match consume ⟨symbols, base, recent, carried⟩ (.expr id (.app fn arg)) with
     | .error msg => throw s!"line {line+1}: {msg}"
     | .ok s => return ← scanWindow b j stop (line+1) offset s.symbols s.base s.recent s.carried

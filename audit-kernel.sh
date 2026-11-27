@@ -12,7 +12,7 @@ lake build +WindowCheck +WindowGraph +WindowMemoBounds
 flat=(WindowKernel.extend WindowKernel.checkPreparedIO WindowKernel.checkPreparedExtensionIO
        WindowKernel.Extension.acceptsAppend WindowKernel.Certified.acceptsPrefix
        WindowKernel.accepted WindowKernel.challenge_model verifyBytes verifyResidentBytes
-       ConLeche.Expr.instLevelParams_spec WindowKernel.scanCanonicalApp_eq WindowKernel.consume_recentApp
+       ConLeche.Expr.instLevelParams_spec WindowKernel.scanCanonicalApp_eq WindowKernel.consume_app
        WindowByteCompare.modelCompare_sound WindowInputs.modelTee_capture
        CachedReceipt.reuse CachedReceipt.reuse_some_iff
        WindowKernel.SymbolCheckpoint.restore_capture WindowKernel.SymbolCheckpoint.restore_insert
