@@ -1,8 +1,8 @@
 diff --git a/ConLeche/Cached/ExprOpsC.lean b/ConLeche/Cached/ExprOpsC.lean
-index e206df5542bafbe728c82539b4ab50b45eae68a2..b74b9f296d6b30eda44d084afb5d46398c28347c 100644
+index e206df5542bafbe728c82539b4ab50b45eae68a2..8e0ae8035a62a38ee0875308630f6b38f908c376 100644
 --- a/ConLeche/Cached/ExprOpsC.lean
 +++ b/ConLeche/Cached/ExprOpsC.lean
-@@ -163,6 +163,22 @@ shared-node step and returns a `Squash`, so it is `Subsingleton.elim`
+@@ -163,6 +163,32 @@ shared-node step and returns a `Squash`, so it is `Subsingleton.elim`
  (`Expr.withAddr`).  The address may choose HOW the walk computes —
  which slot, which entry is consulted — never WHAT. -/
  
@@ -13,8 +13,8 @@ index e206df5542bafbe728c82539b4ab50b45eae68a2..b74b9f296d6b30eda44d084afb5d4639
 +  | .app .. | .lam .. | .forallE .. | .letE .. | .proj .. | .fvar .. => true
 +  | _ => false
 +
-+/-- A bottom-level compound takes at most three leaf visits to re-evaluate.
-+Memo entries for its parents still bound duplicated work in a shared DAG. -/
++/-- Whether an immediate child can itself have expression children. This
++includes the annotation of an internal free variable. -/
 +@[inline] def hasCompoundChild (e : @& Expr) : Bool :=
 +  match e with
 +  | .app f a | .lam f a | .forallE f a => isCompoundF f || isCompoundF a
@@ -22,18 +22,28 @@ index e206df5542bafbe728c82539b4ab50b45eae68a2..b74b9f296d6b30eda44d084afb5d4639
 +  | .proj _ _ a | .fvar _ a => isCompoundF a
 +  | _ => false
 +
++/-- A memo miss on the last two compound layers can revisit at most 13
++expression nodes. Computing those directly avoids storing the node, cursor
++and result in the shared-node table. Deeper nodes use the usual memo. -/
++@[inline] def hasDeepChild (e : @& Expr) : Bool :=
++  match e with
++  | .app f a | .lam f a | .forallE f a => hasCompoundChild f || hasCompoundChild a
++  | .letE t v b => hasCompoundChild t || hasCompoundChild v || hasCompoundChild b
++  | .proj _ _ a | .fvar _ a => hasCompoundChild a
++  | _ => false
++
  /-- The packed key: the node's address over its 8-byte alignment,
  then the cursor modulo `2^16` in the low bits.  Pure `UInt64` register
  arithmetic; a tagged scalar as a `Nat` (addresses are below `2^47`).
-@@ -226,6 +242,7 @@ under the key read BEFORE the descent (the result is a `Squash`, so
+@@ -226,6 +252,7 @@ under the key read BEFORE the descent (the result is a `Squash`, so
  the address is unobservable: `withAddr`). -/
  @[inline] def MemoXP.shared {s : Expr → Nat → Expr} (memo : MemoXP s) (e : Expr) (c : Nat)
      (rec : Unit → Squash (ResXP s e c)) : Squash (ResXP s e c) :=
-+  if !hasCompoundChild e then rec () else
++  if !hasDeepChild e then rec () else
    withAddr e fun addr =>
    let key := pkey addr c
    match memo with
-@@ -1170,10 +1187,17 @@ def instLevelParamsXP (ks : @& List Name) (us : @& List Level)
+@@ -1170,10 +1197,17 @@ def instLevelParamsXP (ks : @& List Name) (us : @& List Level)
      enterLPP ks us sub memo (fun h => instLevelParamsXP ks us memo sub h) |>.lift fun (⟨s', hs⟩, memo) =>
      Squash.mk (⟨mkProj sn i s', by rw [instLevelParamsP.eq_def, ite_eq_right hcut]; simp only [hs, mkProj]⟩, memo)
  
@@ -53,7 +63,7 @@ index e206df5542bafbe728c82539b4ab50b45eae68a2..b74b9f296d6b30eda44d084afb5d4639
    resTerm (instLevelParamsXP ks us none e hcut)
  
  /-! ## Constant substitution (task #497)
-@@ -1304,13 +1328,6 @@ The one walk of this file that is NOT of this shape is
+@@ -1304,13 +1338,6 @@ The one walk of this file that is NOT of this shape is
  `fvarLeavesGoC`, whose memo is a visited SET; its docstring says
  why. -/
  
@@ -67,11 +77,11 @@ index e206df5542bafbe728c82539b4ab50b45eae68a2..b74b9f296d6b30eda44d084afb5d4639
  /-- A `Bool` memo entry: the node it was decided for, the cursor, the
  decision, and the proof — the entry is its own invariant (`PEnt` with
  `Bool` in place of the rebuilt term). -/
-@@ -1358,6 +1375,7 @@ record under the key read BEFORE the descent (`MemoXP.shared`
+@@ -1358,6 +1385,7 @@ record under the key read BEFORE the descent (`MemoXP.shared`
  verbatim, with `BEnt` for `PEnt`). -/
  @[inline] def MemoB.shared {s : Expr → Nat → Bool} (memo : MemoB s) (e : Expr) (c : Nat)
      (rec : Unit → Squash (ResB s e c)) : Squash (ResB s e c) :=
-+  if !hasCompoundChild e then rec () else
++  if !hasDeepChild e then rec () else
    withAddr e fun addr =>
    let key := pkey addr c
    match memo with
