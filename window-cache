@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run independent CLI requests against one live, proof-carrying Lean worker."""
 import argparse
+from contextlib import ExitStack
 import fcntl
 import hashlib
 import json
@@ -177,6 +178,8 @@ def serve(directory, fd):
                         if len(raw) > REQUEST_LIMIT:
                             raise ValueError("oversized request")
                         message = json.loads(raw)
+                        if not isinstance(message, dict):
+                            raise ValueError("expected a request object")
                         if message.get("stop"):
                             stopping = True
                             remove_socket(address, inode)
@@ -184,7 +187,7 @@ def serve(directory, fd):
                             reply = {"ok": True}
                         else:
                             reply = worker.check(message["backend"], message["check"], message.get("settings", {}))
-                    except (OSError, ValueError, KeyError, RuntimeError) as error:
+                    except (OSError, TypeError, ValueError, KeyError, RuntimeError) as error:
                         reply = {"ok": False, "message": str(error)}
                     try:
                         client.sendall(line(reply))
@@ -212,6 +215,21 @@ def request(directory, data):
             return json.loads(buf)
         if attempt:
             raise RuntimeError("the checker service closed the connection")
+
+
+def share_input(path, directory, stack):
+    if path == Path("-"):
+        path = Path("/dev/stdin")
+    if stat.S_ISREG(path.stat().st_mode):
+        return str(path.absolute())
+    # The daemon has its own stdin. Capture a client's pipe once so a cache
+    # miss can reopen the same bytes after a failed comparison.
+    private_directory(directory)
+    spool = stack.enter_context(tempfile.NamedTemporaryFile(dir=directory, prefix="client-input-"))
+    with path.open("rb") as source:
+        shutil.copyfileobj(source, spool, length=1024 * 1024)
+    spool.flush()
+    return spool.name
 
 
 def main():
@@ -254,11 +272,16 @@ def main():
     else:
         if args.checkpoint_windows is not None and args.checkpoint_windows < 0:
             parser.error("--checkpoint-windows must be nonnegative")
-        check = {key: str(getattr(args, key).absolute()) for key in ("challenge", "solution", "plan")}
+        check = {"plan": str(args.plan.absolute())}
         if args.checkpoint_windows is not None:
             check["windows"] = args.checkpoint_windows
     check["mode"] = "full" if args.full_refresh else "auto"
-    reply = request(directory, {"backend": args.command, "check": check, "settings": settings})
+    with ExitStack() as stack:
+        if args.command == "verify":
+            shared = {path: share_input(path, directory, stack)
+                      for path in dict.fromkeys((args.challenge, args.solution))}
+            check.update(challenge=shared[args.challenge], solution=shared[args.solution])
+        reply = request(directory, {"backend": args.command, "check": check, "settings": settings})
     if not reply["ok"]:
         print(reply["message"], file=sys.stderr)
         return 1

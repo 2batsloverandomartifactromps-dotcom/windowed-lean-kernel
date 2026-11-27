@@ -391,6 +391,10 @@ def test_cli(fixture):
         assert sum("reused 0 " in r.stderr for r in results) == 1
         assert sum("checked 0," in r.stderr for r in results) == 2
         assert "reused 0 " in verify("--full-refresh").stderr
+        from_pipe = subprocess.run([*command, "verify", fixture.challenge, "-", fixture.plan],
+                                   input=fixture.solution.read_bytes(), capture_output=True, timeout=30)
+        assert from_pipe.returncode == 0 and b"checked 0," in from_pipe.stderr, from_pipe
+        assert not list(directory.glob("client-input-*"))
         fixture.claim(1, impossible=True)
         assert "not justified" in verify(ok=False).stderr
         fixture.claim(1)
