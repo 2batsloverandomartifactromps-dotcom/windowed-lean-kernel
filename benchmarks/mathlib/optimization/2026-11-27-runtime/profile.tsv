@@ -1,0 +1,271 @@
+kind	label	samples	sampled_period	percent
+group	Expression traversal and structural equality	2213	60342723972	30.01
+group	Reference counting and object release	1965	52992559358	26.36
+group	Kernel checking and reduction	1388	38122858195	18.96
+group	Expression and level memo tables	427	11989966655	5.96
+group	Other or unresolved	565	9465345864	4.71
+group	Frozen environment and declaration maps	241	6308158988	3.14
+group	Allocation and allocator free	202	5408567596	2.69
+group	Input scanning, decoding and replay	223	5391859470	2.68
+group	Kernel memo tables	169	4697713174	2.34
+group	Runtime object marking	90	2370222988	1.18
+group	Other hash maps	63	1541320282	0.77
+group	Expression and level construction	49	1310422483	0.65
+group	Name comparison and hashing	39	1026880702	0.51
+group	Memory and string primitives	6	79256455	0.04
+symbol	lean_dec_ref_cold	1696	45504182650	22.63
+symbol	lp_con_x2dleche_ConLeche_Expr_instantiateRevXP___redArg	691	18483988220	9.19
+symbol	lp_con_x2dleche_Std_DHashMap_Internal_Raw_u2080_insert___at___00ConLeche_Expr_liftLooseBVarsXP_spec__0___redArg	334	9630555772	4.79
+symbol	lp_con_x2dleche_ConLeche_Expr_beqGoX	340	9531904803	4.74
+symbol	lp_con_x2dleche_ConLeche_Cached_inferBodyI	295	8133504753	4.05
+symbol	lp_con_x2dleche_ConLeche_Expr_instLevelParamsXP___redArg	273	7771878913	3.87
+symbol	lean_free_object	242	6790684365	3.38
+symbol	lp_con_x2dleche_ConLeche_Cached_whnfLoopI	237	6446117860	3.21
+symbol	lp_con_x2dleche_ConLeche_Cached_whnfCoreLoopI	223	5908492333	2.94
+symbol	lp_con_x2dleche_ConLeche_Expr_allLevelParamsDefinedXP___redArg	208	5842861417	2.91
+symbol	lp_con_x2dleche_ConLeche_FEnv_find_x3f	215	5628166468	2.80
+symbol	lp_con_x2dleche_ConLeche_Cached_constsResolveFXP	201	5420497352	2.70
+symbol	lp_con_x2dleche_ConLeche_Expr_instLevelParamsP	125	3266827401	1.62
+symbol	lean_alloc_small_object_core	102	2877558597	1.43
+symbol	lp_con_x2dleche_ConLeche_Expr_instantiateLevelArgs	107	2812029231	1.40
+symbol	lp_window_x2dkernel___private_WindowCheck_0__scanWindow	104	2439562130	1.21
+symbol	lp_con_x2dleche___private_Std_Data_DHashMap_Internal_Defs_0__Std_DHashMap_Internal_Raw_u2080_expand_go___at___00Std_DHashMap_Internal_Raw_u2080_expand___at___00Std_DHashMap_Internal_Raw_u2080_insert___at___00ConLeche_Cached_whnfI_spec__2_spec__59_spec__73___redArg	86	2260317981	1.12
+symbol	lean_mark_mt	62	1636129082	0.81
+symbol	lp_con_x2dleche_Std_DHashMap_Internal_Raw_u2080_insert___at___00ConLeche_Cached_constsResolveFXP_spec__0___redArg	64	1597202232	0.79
+symbol	lp_con_x2dleche_ConLeche_Expr_getAppFn	48	1539291255	0.77
+symbol	lp_con_x2dleche_ConLeche_Cached_defeqI	58	1524440848	0.76
+symbol	lp_con_x2dleche_ConLeche_Cached_reapplySpine	51	1342395387	0.67
+symbol	lp_con_x2dleche_ConLeche_Cached_matchesRevDomain	37	1292799099	0.64
+symbol	lp_con_x2dleche_ConLeche_Cached_inferI	50	1265954593	0.63
+symbol	lp_con_x2dleche_ConLeche_Level_subst	48	1224566323	0.61
+symbol	lp_con_x2dleche_ConLeche_Cached_defeqLazyI	46	1223857748	0.61
+symbol	lp_con_x2dleche_ConLeche_Cached_unfoldableHeadC	45	1188646023	0.59
+symbol	lp_con_x2dleche_ConLeche_Expr_abstractRangeXP___redArg	42	1104719289	0.55
+symbol	lp_con_x2dleche_ConLeche_Level_subst_go	42	1100505894	0.55
+symbol	lp_con_x2dleche_ConLeche_Cached_lazyDeltaStepI	28	1093564382	0.54
+symbol	lp_con_x2dleche_Std_DHashMap_Internal_Raw_u2080_insert___at___00ConLeche_Cached_defeqI_spec__22___redArg	41	1075759469	0.54
+symbol	l_List_lengthTR___redArg	41	1058120211	0.53
+symbol	lp_window_x2dkernel_WindowKernel_LiveRoots_find_x3f	42	1046360573	0.52
+symbol	lp_con_x2dleche_ConLeche_Name_decEqPtr	39	1026880702	0.51
+symbol	lp_con_x2dleche_Std_DHashMap_Internal_Raw_u2080_insert___at___00ConLeche_Cached_whnfI_spec__2___redArg	29	1018966580	0.51
+symbol	lp_con_x2dleche_ConLeche_ProjTable_entry	22	944364384	0.47
+symbol	lp_con_x2dleche_ConLeche_Cached_propIrrelI	19	871011546	0.43
+symbol	lean_copy_expand_array_nonlinear	33	863327702	0.43
+symbol	lp_con_x2dleche_ConLeche_Cached_defEqListI	30	790439557	0.39
+symbol	lp_con_x2dleche_ConLeche_Cached_reduceProjCoreI	30	785597290	0.39
+symbol	lp_con_x2dleche_Std_DHashMap_Internal_Raw_u2080_insert___at___00ConLeche_Expr_BeqSt_recordEq_spec__0___redArg	28	736376636	0.37
+symbol	lean_mark_persistent	28	734093906	0.37
+symbol	lean_dec_ref_known	27	697692343	0.35
+symbol	lp_con_x2dleche_ConLeche_Level_decEqPtr	29	691930897	0.34
+symbol	lean_mk_array	26	686579064	0.34
+symbol	lp_con_x2dleche_ConLeche_Expr_instantiateRevRange	26	684917367	0.34
+symbol	lp_con_x2dleche_Std_DHashMap_Internal_Raw_u2080_insert___at___00ConLeche_Cached_knownValueAtM_spec__1___redArg	24	628356549	0.31
+symbol	lp_con_x2dleche_ConLeche_Level_allParamsDefined	23	604693087	0.30
+symbol	lp_con_x2dleche_ConLeche_Cached_lazyDeltaReductionI	22	579109099	0.29
+symbol	lp_con_x2dleche_ConLeche_Cached_quickDefEqI	20	514356387	0.26
+symbol	mi_page_free_list_extend(mi_page_s*, unsigned long, unsigned long)	19	510618227	0.25
+symbol	lp_con_x2dleche_ConLeche_headProofPW	18	474337566	0.24
+symbol	lp_con_x2dleche_ConLeche_Cached_reduceNatI	18	473971330	0.24
+symbol	_mi_malloc_generic(mi_theap_s*, unsigned long, unsigned long, mi_page_s**)	17	446045269	0.22
+symbol	lp_con_x2dleche_ConLeche_Expr_headIsProj	5	428848703	0.21
+symbol	lp_con_x2dleche_ConLeche_typeSortPWGo	16	423547377	0.21
+symbol	lp_con_x2dleche_ConLeche_Cached_inferPisI	16	421278884	0.21
+symbol	lp_con_x2dleche_Std_DHashMap_Internal_Raw_u2080_Const_get_x3f___at___00ConLeche_Frontend_processLineCoreD_spec__0___redArg	16	401990539	0.20
+symbol	lp_con_x2dleche_ConLeche_levelsHash	15	396132846	0.20
+symbol	lp_con_x2dleche_ConLeche_Cached_unfoldKnownI	15	396098442	0.20
+symbol	lean_alloc_object	7	383679052	0.19
+symbol	lp_con_x2dleche_ConLeche_Expr_app___override	14	371298290	0.18
+symbol	lp_con_x2dleche_Std_DHashMap_Internal_Raw_u2080_Const_get_x3f___at___00ConLeche_Cached_knownValueAtM_spec__0___redArg	17	368632740	0.18
+symbol	lp_con_x2dleche_Std_DHashMap_Internal_Raw_u2080_Const_get_x3f___at___00ConLeche_Cached_whnfI_spec__1___redArg	13	342669144	0.17
+symbol	lp_con_x2dleche_ConLeche_Cached_headHintC	12	316061969	0.16
+symbol	lp_con_x2dleche_ConLeche_FusedLookup_findBelowIn___redArg	12	313604438	0.16
+symbol	lp_con_x2dleche_ConLeche_Frontend_keyAt	12	302638370	0.15
+symbol	lp_con_x2dleche_ConLeche_Expr_peelPis	11	290652962	0.14
+symbol	lp_con_x2dleche_ConLeche_Expr_instLevelParams	11	288631273	0.14
+symbol	lp_con_x2dleche_ConLeche_headTypePW	11	287405301	0.14
+symbol	_mi_page_free_collect(mi_page_s*, bool)	11	281334807	0.14
+symbol	_mi_page_retire(mi_page_s*)	10	266030756	0.13
+symbol	lp_con_x2dleche_ConLeche_Level_succ___override	10	264019535	0.13
+symbol	lp_con_x2dleche_ConLeche_Cached_defeqStuckI	10	263315925	0.13
+symbol	lp_con_x2dleche_ConLeche_Expr_proj___override	9	254725329	0.13
+symbol	lp_con_x2dleche_ConLeche_Cached_isEquivLM	9	236826621	0.12
+symbol	lp_con_x2dleche_ConLeche_proofPW	9	235524632	0.12
+symbol	lp_con_x2dleche_ConLeche_Cached_defeqBodyI	8	211304340	0.11
+symbol	lp_con_x2dleche_ConLeche_Cached_ruleBodyAtM___redArg	8	211193820	0.11
+symbol	lp_con_x2dleche_ConLeche_Cached_whnfCoreI	9	209870181	0.10
+symbol	lp_con_x2dleche_ConLeche_Frontend_scanLamExprLoop	8	195543749	0.10
+symbol	lp_con_x2dleche_ConLeche_Cached_knownValueAtM	7	186427865	0.09
+symbol	lp_con_x2dleche_ConLeche_Expr_numArgs	7	185332614	0.09
+symbol	lp_con_x2dleche_ConLeche_Cached_defeqProjPairI	7	184174611	0.09
+symbol	lp_con_x2dleche_ConLeche_Cached_tryUnfoldProjAppI	7	183356587	0.09
+symbol	lp_con_x2dleche_ConLeche_Level_rest	7	183213717	0.09
+symbol	lp_con_x2dleche_ConLeche_Cached_whnfI	7	183200092	0.09
+symbol	lp_con_x2dleche_ConLeche_Frontend_scanLineLoop	7	170953464	0.09
+symbol	lp_window_x2dkernel___private_WindowCheck_0__consume	7	169445264	0.08
+symbol	lp_con_x2dleche_ConLeche_Cached_ctorTargetC	6	158420263	0.08
+symbol	lp_con_x2dleche_ConLeche_FEnv_findTable_x3f	6	157206558	0.08
+symbol	lp_con_x2dleche_ConLeche_Expr_instantiate1XP___redArg	6	156212502	0.08
+symbol	lp_con_x2dleche_ConLeche_Frontend_numEnd	7	149764342	0.07
+symbol	lp_con_x2dleche_ConLeche_Frontend_readNatAt	6	145916483	0.07
+symbol	lp_con_x2dleche_Std_DHashMap_Internal_Raw_u2080_insert___at___00ConLeche_Cached_isEquivLM_spec__1___redArg	6	133160544	0.07
+symbol	mi_page_queue_find_free_ex(mi_theap_s*, mi_page_queue_s*, bool)	5	132789423	0.07
+symbol	lp_con_x2dleche_ConLeche_levelHasParam	5	132556350	0.07
+symbol	lp_con_x2dleche_ConLeche_Expr_fvarLeavesGoC	5	131687333	0.07
+symbol	lp_con_x2dleche_ConLeche_Cached_iotaRecI	5	131668616	0.07
+symbol	lp_window_x2dkernel___private_Init_Data_Range_Basic_0__Std_Legacy_Range_forIn_x27_loop___at___00__private_WindowCheck_0__retire_spec__1___redArg	5	129958387	0.06
+symbol	lp_con_x2dleche_Std_DHashMap_Internal_Raw_u2080_insertIfNew___at___00ConLeche_Cached_insertConsts_spec__0___redArg	5	128688072	0.06
+symbol	l_List_reverseAux___redArg	4	106008345	0.05
+symbol	lp_window_x2dkernel_WindowKernel_checkPreparedExtensionIO___redArg___lam__1___boxed	4	105942054	0.05
+symbol	lp_con_x2dleche_ConLeche_Cached_inferBodyIOI	4	105312122	0.05
+symbol	lp_con_x2dleche_ConLeche_Expr_natPred_x3f	4	105079450	0.05
+symbol	lp_con_x2dleche_ConLeche_peelPisW	4	104984914	0.05
+symbol	l_List_isEmpty___redArg	4	104937519	0.05
+symbol	lp_con_x2dleche_ConLeche_Expr_BeqSt_recordEq___redArg	4	104804607	0.05
+symbol	_mi_theap_collect_retired(mi_theap_s*, bool)	4	104743977	0.05
+symbol	lean_apply_1	4	104698894	0.05
+symbol	lp_con_x2dleche_ConLeche_Cached_deltaQuickI	4	104681379	0.05
+symbol	lp_con_x2dleche_ConLeche_Cached_isEquivListLM	4	104651209	0.05
+symbol	lp_con_x2dleche_ConLeche_FEnv_findProj_x3f	4	104211573	0.05
+symbol	lp_con_x2dleche_ConLeche_Frontend_scanStrNameLoop	4	102491104	0.05
+symbol	lp_con_x2dleche_ConLeche_Cached_whnfI___lam__0	3	80343695	0.04
+symbol	lp_con_x2dleche_ConLeche_Level_simplify	3	80004695	0.04
+symbol	lp_con_x2dleche_ConLeche_Cached_pushRange	3	79879839	0.04
+symbol	lp_con_x2dleche_ConLeche_notProofFast	3	79367792	0.04
+symbol	lp_con_x2dleche_ConLeche_Expr_beqDec	3	79011412	0.04
+symbol	lp_con_x2dleche_ConLeche_Level_max___override	3	78823559	0.04
+symbol	lp_con_x2dleche_ConLeche_Expr_mentionsAnyConstXP	3	78683818	0.04
+symbol	lp_con_x2dleche_ConLeche_Expr_lam___override	3	78421208	0.04
+symbol	lp_con_x2dleche_ConLeche_ReducibilityHint_lt	3	77995184	0.04
+symbol	lp_con_x2dleche_ConLeche_Cached_sameConstHeadsC	3	77902208	0.04
+symbol	lp_con_x2dleche_Std_DHashMap_Internal_Raw_u2080_insert___at___00ConLeche_mkIdxGo_spec__0___redArg	3	75973665	0.04
+symbol	lp_con_x2dleche_ConLeche_Frontend_scanForallExprLoop	3	73034602	0.04
+symbol	mi_page_queue_push(mi_theap_s*, mi_page_queue_s*, mi_page_s*)	5	54081131	0.03
+symbol	lp_con_x2dleche_ConLeche_Level_combining	2	53547438	0.03
+symbol	lp_con_x2dleche_ConLeche_Cached_majorToCtorI___redArg	2	53213764	0.03
+symbol	lp_con_x2dleche_ConLeche_unwrapIdDefs	2	53142117	0.03
+symbol	lp_con_x2dleche_ConLeche_Cached_recordJobNoInstall	2	53124173	0.03
+symbol	lp_con_x2dleche_ConLeche_Cached_NatBinOp_ofName_x3f	2	53090972	0.03
+symbol	lp_con_x2dleche_ConLeche_Cached_structEtaCertWithI	2	52957051	0.03
+symbol	lp_con_x2dleche_ConLeche_Cached_checkBlockKS	2	52922733	0.03
+symbol	lean_array_push	2	52910772	0.03
+symbol	lp_con_x2dleche_ConLeche_PropWhen_bindZ_go	2	52832374	0.03
+symbol	lp_con_x2dleche_Std_DHashMap_Internal_Raw_u2080_Const_get_x3f___at___00ConLeche_Cached_isEquivLM_spec__2___redArg	2	52830024	0.03
+symbol	lp_con_x2dleche_ConLeche_openPisRawGoC	2	52793323	0.03
+symbol	lp_con_x2dleche_ConLeche_Expr_fvar___override	2	52787841	0.03
+symbol	mi_page_queue_remove(mi_page_queue_s*, mi_page_s*) [clone .llvm.9237979398728257756]	2	52550322	0.03
+symbol	lp_con_x2dleche_Std_DHashMap_Internal_Raw_u2080_Const_get_x3f___at___00ConLeche_FBase_find_x3f_spec__0___redArg	2	52504952	0.03
+symbol	_mi_arenas_free(mi_subproc_s*, void*, unsigned long, mi_memid_s)	2	52483284	0.03
+symbol	mi_bbitmap_try_find_and_clear_generic(mi_bbitmap_s*, unsigned long, unsigned long, unsigned long*, bool (*)(mi_bchunk_s*, unsigned long, unsigned long*, bool*))	2	52456840	0.03
+symbol	lp_con_x2dleche_ConLeche_Cached_defeqBindersInnerI	2	52360139	0.03
+symbol	lp_con_x2dleche_ConLeche_Expr_abstractRangeC	2	52311582	0.03
+symbol	lp_con_x2dleche_ConLeche_Cached_whnfCoreBodyI	2	52148960	0.03
+symbol	mi_arenas_page_alloc_fresh(mi_theap_s*, unsigned long, unsigned long, unsigned long, bool)	2	52145152	0.03
+symbol	lp_con_x2dleche_ConLeche_Cached_getAppArgsArrGo	2	52141683	0.03
+symbol	lp_con_x2dleche_ConLeche_Cached_declConstantsC	2	52091026	0.03
+symbol	lp_con_x2dleche_List_mapM_loop___at___00ConLeche_Frontend_parseLines_spec__1	2	51853548	0.03
+symbol	l_List_get_x3fInternal___redArg	2	51690005	0.03
+symbol	lp_window_x2dkernel_Std_DHashMap_Internal_AssocList_Const_alter___at___00Std_DHashMap_Internal_Raw_u2080_Const_alter___at___00WindowKernel_LiveRoots_erase_spec__0_spec__0___lam__0	2	50983859	0.03
+symbol	lp_con_x2dleche_Std_DHashMap_Internal_AssocList_contains___at___00Std_DHashMap_Internal_Raw_u2080_insert___at___00ConLeche_Frontend_IdTable_insert_spec__0_spec__0___redArg	2	50717634	0.03
+symbol	lp_window_x2dkernel_List_mapM_loop___at___00ConLeche_Frontend_cvOfF___at___00ConLeche_Frontend_declOfF___at___00__private_WindowCheck_0__consume_spec__0_spec__0_spec__1	2	50536942	0.03
+symbol	__memmove_avx512_unaligned_erms	4	50310200	0.03
+symbol	lp_con_x2dleche_ConLeche_Frontend_scanNumNameLoop	2	50015032	0.02
+symbol	lp_window_x2dkernel_Std_DHashMap_Internal_AssocList_Const_alter___at___00Std_DHashMap_Internal_Raw_u2080_Const_alter___at___00WindowKernel_LiveRoots_erase_spec__0_spec__0	2	49094738	0.02
+symbol	lp_con_x2dleche___private_Init_Data_Range_Basic_0__Std_Legacy_Range_forIn_x27_loop___at___00ConLeche_Frontend_hoistTargets_spec__3___redArg	1	33257293	0.02
+symbol	lp_con_x2dleche_ConLeche_Frontend_scanString	1	28511183	0.01
+symbol	l_List_beq___redArg	1	27445578	0.01
+symbol	lp_con_x2dleche_ConLeche_Expr_leafGuard	1	27062834	0.01
+symbol	lp_con_x2dleche_ConLeche_Expr_piSortTeleLen_x3f	1	27027489	0.01
+symbol	lp_window_x2dkernel_Std_DHashMap_Internal_AssocList_Const_alter___at___00Std_DHashMap_Internal_Raw_u2080_Const_alter___at___00WindowKernel_LiveRoots_insert_spec__0_spec__0	1	27004092	0.01
+symbol	lp_con_x2dleche_ConLeche_Expr_isNatZero	1	26972603	0.01
+symbol	lp_con_x2dleche_ConLeche_Expr_forallE___override	1	26770320	0.01
+symbol	lp_con_x2dleche_ConLeche_Expr_instPisWithC	1	26747666	0.01
+symbol	lp_con_x2dleche_ConLeche_Expr_binderPair_x3f	1	26737649	0.01
+symbol	lp_con_x2dleche_ConLeche_Expr_getAppArgs	1	26712863	0.01
+symbol	lp_con_x2dleche_ConLeche_Expr_replaceAppsXP	1	26688123	0.01
+symbol	lp_con_x2dleche_ConLeche_Cached_checkBlockIndsC	1	26657903	0.01
+symbol	lp_con_x2dleche_ConLeche_Cached_ctorViewC	1	26649477	0.01
+symbol	lp_con_x2dleche_ConLeche_Expr_EqPair_hits	1	26648611	0.01
+symbol	lp_con_x2dleche_ConLeche_Cached_rawNatLitC_x3f	1	26643541	0.01
+symbol	lp_con_x2dleche_List_mapTR_loop___at___00ConLeche_basisNameHit_spec__0	1	26632261	0.01
+symbol	__memcmp_evex_movbe	1	26632233	0.01
+symbol	lp_con_x2dleche_ConLeche_ClassGen_minorTyC	1	26628296	0.01
+symbol	lp_con_x2dleche_ConLeche_Expr_substConstAllXP	1	26626629	0.01
+symbol	lp_con_x2dleche_ConLeche_Expr_liftLooseBVarsXP___redArg	1	26626279	0.01
+symbol	__gmpn_copyi_x86_64	1	26618286	0.01
+symbol	lp_con_x2dleche_ConLeche_Expr_instantiateListXP___redArg	1	26601442	0.01
+symbol	lp_con_x2dleche_Std_DHashMap_Internal_Raw_u2080_insert___at___00ConLeche_Cached_isEquivLM_spec__3___redArg	1	26595999	0.01
+symbol	lp_con_x2dleche_ConLeche_Cached_checkBlockCtorsC	1	26566079	0.01
+symbol	lp_con_x2dleche_ConLeche_Expr_nestOccXP	1	26484025	0.01
+symbol	lp_con_x2dleche_ConLeche_Cached_defeqBindersI	1	26461794	0.01
+symbol	lp_con_x2dleche_ConLeche_Cached_unitLikeStructI	1	26449455	0.01
+symbol	lp_con_x2dleche_ConLeche_Expr_leavesSubXP___redArg	1	26440097	0.01
+symbol	mi_bbitmap_setN(mi_bbitmap_s*, unsigned long, unsigned long)	1	26418099	0.01
+symbol	mi_bchunk_try_find_and_clear_1(mi_bchunk_s*, unsigned long, unsigned long*, bool*)	1	26413801	0.01
+symbol	mi_bitmap_setN(mi_bitmap_s*, unsigned long, unsigned long, unsigned long*)	2	26405184	0.01
+symbol	lp_con_x2dleche_ConLeche_Expr_wscopedBXP___redArg	1	26321119	0.01
+symbol	lp_con_x2dleche_ConLeche_Cached_iotaRecI___lam__0	1	26304795	0.01
+symbol	lp_con_x2dleche_List_mapTR_loop___at___00ConLeche_readBlock_spec__1	1	26296459	0.01
+symbol	lp_con_x2dleche_ConLeche_Cached_reduceMembersS	1	26289982	0.01
+symbol	lp_con_x2dleche_ConLeche_Level_leqCore	1	26283340	0.01
+symbol	lp_con_x2dleche_ConLeche_Env_pushDelta	1	26276047	0.01
+symbol	lp_con_x2dleche_List_mapTR_loop___at___00ConLeche_structPsAt_spec__0	1	26260669	0.01
+symbol	lp_con_x2dleche_ConLeche_Expr_stripPis	1	26253463	0.01
+symbol	l_List_getD___redArg	1	26252866	0.01
+symbol	lp_con_x2dleche_ConLeche_Cached_genRecCheckC	1	26248940	0.01
+symbol	lp_con_x2dleche_ConLeche_liftFueled___at___00ConLeche_Cached_iotaRecI_spec__15___redArg	1	26222171	0.01
+symbol	lp_con_x2dleche_ConLeche_natOpName	2	26208556	0.01
+symbol	lp_con_x2dleche_ConLeche_Expr_letE___override	1	26207208	0.01
+symbol	lp_con_x2dleche_List_find_x3f___at___00ConLeche_FEnv_ofParts_spec__3	1	26188952	0.01
+symbol	lp_con_x2dleche_ConLeche_basisNamesOk	1	26187468	0.01
+symbol	lp_con_x2dleche_ConLeche_Cached_FrozenIndex_view	1	26172288	0.01
+symbol	lp_con_x2dleche_ConLeche_Cached_etaCtorPartialC	1	26160694	0.01
+symbol	lp_con_x2dleche_ConLeche_Expr_stripLams	1	26158094	0.01
+symbol	lp_con_x2dleche_ConLeche_Expr_piBinders	1	26154385	0.01
+symbol	lp_window_x2dkernel___private_Init_Data_Array_Basic_0__Array_foldlMUnsafe_fold___at___00WindowKernel_prepare_spec__0	1	26100162	0.01
+symbol	lp_con_x2dleche_ConLeche_Expr_instantiate1C	1	25930287	0.01
+symbol	lp_con_x2dleche_ConLeche_Cached_targetClassMatchC	1	25902301	0.01
+symbol	lp_con_x2dleche_ConLeche_Cached_checkSumCtorC	1	25851371	0.01
+symbol	mi_bchunk_try_find_and_clear(mi_bchunk_s*, unsigned long*)	1	25843664	0.01
+symbol	lp_con_x2dleche_Std_DHashMap_Internal_Raw_u2080_Const_get_x3f___at___00ConLeche_Expr_liftLooseBVarsXP_spec__1___redArg	1	25832015	0.01
+symbol	lp_con_x2dleche_ConLeche_isProofFast	1	25805761	0.01
+symbol	lp_con_x2dleche_ConLeche_Expr_const___override	1	25681860	0.01
+symbol	lp_window_x2dkernel_ConLeche_Frontend_declOfF___at___00__private_WindowCheck_0__consume_spec__0	1	25391024	0.01
+symbol	lp_con_x2dleche_ConLeche_ClassGen_majorC	1	25388680	0.01
+symbol	[unknown]	40	24871069	0.01
+symbol	lp_con_x2dleche_ConLeche_Frontend_scanConstExprLoop	1	24561775	0.01
+symbol	lp_con_x2dleche_ConLeche_Frontend_scanNatListLoop	1	24490903	0.01
+symbol	mi_theap_collect_ex(mi_theap_s*, mi_collect_e)	1	24358036	0.01
+symbol	lp_con_x2dleche_ConLeche_Frontend_scanThmDeclLoop	1	24268780	0.01
+symbol	lp_con_x2dleche_List_find_x3f___at___00ConLeche_blockMemberCounts_spec__0	1	24208608	0.01
+symbol	lp_con_x2dleche_ConLeche_formerResSort	1	22894227	0.01
+symbol	mi_bin(unsigned long) [clone .llvm.9237979398728257756]	1	12545672	0.01
+symbol	strcmp	1	2314022	0.00
+symbol	lean::lthread::get_thread_stack_size()	1	36792	0.00
+symbol	arena_get2	5	35807	0.00
+symbol	mmap	1	34530	0.00
+symbol	malloc	3	22442	0.00
+symbol	lp_con_x2dleche_List_any___at___00ConLeche_andPinOk_spec__0	1	22020	0.00
+symbol	_mi_arenas_alloc_aligned(mi_heap_s*, unsigned long, unsigned long, unsigned long, bool, bool, mi_arena_s*, unsigned long, int, mi_memid_s*)	1	21565	0.00
+symbol	start_thread	70	20577	0.00
+symbol	lp_con_x2dleche_ConLeche_andPinOk	1	20541	0.00
+symbol	pthread_mutex_lock@@GLIBC_2.2.5	13	19682	0.00
+symbol	__libc_malloc2	2	19677	0.00
+symbol	__GI___tunables_init	1	13123	0.00
+symbol	mi_thread_init_ex(mi_heap_s*)	1	11089	0.00
+symbol	mi_heap_check_for_existing_theap(mi_heap_s*)	1	11037	0.00
+symbol	_int_malloc	1	9394	0.00
+symbol	__sigsetjmp	1	6391	0.00
+symbol	__ctype_init	16	2164	0.00
+symbol	pthread_mutex_unlock@@GLIBC_2.2.5	4	2004	0.00
+symbol	lean::task_manager::spawn_dedicated_worker(lean_task*)::{lambda()#1}::operator()() const	5	988	0.00
+symbol	lean::task_manager::run_task(std::__1::unique_lock<std::__1::mutex>&, lean_task*)	3	506	0.00
+symbol	std::__1::mutex::lock()	7	503	0.00
+symbol	pthread_cond_wait@@GLIBC_2.3.2	3	266	0.00
+symbol	_itoa_word	1	214	0.00
+symbol	free@plt	1	170	0.00
+symbol	_dl_start	1	62	0.00
+symbol	__GI___clone3	36	36	0.00
+symbol	__GI___lll_lock_wait	13	13	0.00
+symbol	_start	1	1	0.00
+symbol	__printf_buffer	1	1	0.00
+symbol	__internal_syscall_cancel	1	1	0.00

@@ -1,0 +1,13 @@
+experiment	input	build	wall_s	user_s	system_s	rss_KiB	instructions_user	cycles_user
+scan and retire	mathlib	previous	17.83	17.40	0.41	739952	173069941782	94839272804
+scan and retire	mathlib	grouped-decimals	16.57	16.07	0.47	741036	162684837260	88429099237
+scan and retire	checker-proofs	previous	1.14	1.01	0.12	255000	19674220010	5581112881
+scan and retire	checker-proofs	grouped-decimals	1.15	1.06	0.09	256232	19422372205	5689318359
+substitution	mathlib-prefix	previous-portable	11.01	38.23	0.19	370124	503037274474	202617381878
+substitution	mathlib-prefix	bounded-universe-substitution	11.11	37.85	0.16	378716	488428228874	199158518489
+substitution	checker-proofs	previous-portable	9.67	32.32	0.29	461324	436640155478	172157876476
+substitution	checker-proofs	bounded-universe-substitution	9.58	31.94	0.25	469104	434342771157	170000172341
+packed height	mathlib-prefix	runtime-before-height	13.03	34.67	0.19	366584	422882292374	188229720079
+packed height	mathlib-prefix	runtime-with-height	12.68	33.92	0.20	368352	415829326454	181531012302
+packed height	checker-proofs	runtime-before-height	19.05	32.87	0.37	479108	375852062957	181550919310
+packed height	checker-proofs	runtime-with-height	13.62	30.43	0.36	479960	370609974923	168132516316

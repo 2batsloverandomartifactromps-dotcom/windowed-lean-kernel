@@ -1,0 +1,81 @@
+Alpöge GRH replay, 2026-11-27
+Windowed code 2305659, Lean 4.36.0, con-leche bc667610
+AMD Ryzen 9 9950X3D, affinity 0–15, LEAN_NUM_THREADS=16
+Cgroup v2, no swap, MemoryMax=10G. Local compressed files and fresh plan.
+Runner: replay-grh.sh. The script verifies both compressed and uncompressed digests.
+Process and planner digests:
+cc22d01052f4bdf191ed3374bae37eba42725a4eae358bc887148be9f97dd941  .lake/build/bin/window-check-pgo
+3d3737b83e9f109a647cece41782467d940fae494ce1afd6d37b8defc0c4afb8  retention
+
+solution.ndjson.zst: OK
+challenge.ndjson.zst: OK
+.replay.UbdTK7Ek/challenge.ndjson: OK
+rows=1080769508 expressions=1065214335 windows=1031 scratch_bytes=849361072 cross_window_ids=35609075 peak_live_at_boundary=14508309
+window 1/1031, checked 13252 declarations, 135779 carried expression IDs
+window 25/1031, checked 135448 declarations, 2449900 carried expression IDs
+window 50/1031, checked 188598 declarations, 4079053 carried expression IDs
+window 75/1031, checked 233926 declarations, 5127366 carried expression IDs
+window 100/1031, checked 279160 declarations, 6970085 carried expression IDs
+window 125/1031, checked 322653 declarations, 8221775 carried expression IDs
+window 150/1031, checked 364631 declarations, 8995808 carried expression IDs
+window 175/1031, checked 402673 declarations, 9561707 carried expression IDs
+window 200/1031, checked 447158 declarations, 10159496 carried expression IDs
+window 225/1031, checked 473974 declarations, 11651922 carried expression IDs
+window 250/1031, checked 494565 declarations, 12397988 carried expression IDs
+window 275/1031, checked 517447 declarations, 13068798 carried expression IDs
+window 300/1031, checked 545309 declarations, 13291824 carried expression IDs
+window 325/1031, checked 576118 declarations, 13349719 carried expression IDs
+window 350/1031, checked 610634 declarations, 14008840 carried expression IDs
+window 375/1031, checked 635512 declarations, 14402321 carried expression IDs
+window 400/1031, checked 675786 declarations, 14404451 carried expression IDs
+window 425/1031, checked 715411 declarations, 14425030 carried expression IDs
+window 450/1031, checked 762370 declarations, 14032042 carried expression IDs
+window 475/1031, checked 791699 declarations, 13658023 carried expression IDs
+window 500/1031, checked 816456 declarations, 13482423 carried expression IDs
+window 525/1031, checked 829660 declarations, 13330447 carried expression IDs
+window 550/1031, checked 847525 declarations, 12948635 carried expression IDs
+window 575/1031, checked 877317 declarations, 12577098 carried expression IDs
+window 600/1031, checked 903532 declarations, 12123296 carried expression IDs
+window 625/1031, checked 941163 declarations, 11335521 carried expression IDs
+window 650/1031, checked 982732 declarations, 10803217 carried expression IDs
+window 675/1031, checked 1025605 declarations, 10291580 carried expression IDs
+window 700/1031, checked 1066356 declarations, 9481408 carried expression IDs
+window 725/1031, checked 1106934 declarations, 9402159 carried expression IDs
+window 750/1031, checked 1134019 declarations, 8759933 carried expression IDs
+window 775/1031, checked 1164088 declarations, 8626458 carried expression IDs
+window 800/1031, checked 1196703 declarations, 7589912 carried expression IDs
+window 825/1031, checked 1218735 declarations, 7235214 carried expression IDs
+window 850/1031, checked 1237150 declarations, 6298165 carried expression IDs
+window 875/1031, checked 1272310 declarations, 5736202 carried expression IDs
+window 900/1031, checked 1298203 declarations, 5515810 carried expression IDs
+window 925/1031, checked 1328564 declarations, 4679682 carried expression IDs
+window 950/1031, checked 1353896 declarations, 3677227 carried expression IDs
+window 975/1031, checked 1388733 declarations, 2453968 carried expression IDs
+window 1000/1031, checked 1431735 declarations, 1763692 carried expression IDs
+window 1025/1031, checked 1460318 declarations, 432594 carried expression IDs
+window 1031/1031, checked 1468418 declarations, 0 carried expression IDs
+con-leche: stats: phases: parse 0.0s (index 0.0s), check 2.7s
+con-leche: stats: check pool: 2.797s wall, 4 workers, 51692 records, busy 11.106s (99.2%); tail 0.026s after the last start, 4 busy then, 0.056s worker-time in it (52.7%)
+con-leche: stats: slowest checks: 0.046s axiom LFunction_ne_zero_of_half_lt_re (#51581); 0.046s axiom LFunction_eq_zero_re (#51583); 0.045s axiom riemannHypothesis (#51215); 0.045s axiom riemannZeta_eq_zero_re (#51218); 0.038s axiom LFunction_eq_zero_re_of_isPrimitive (#51687)
+con-leche: stats: peak RSS 8.04 GiB
+accepted 1468418 solution declarations and 51692 challenge declarations
+justified theorem riemannHypothesis
+justified theorem riemannZeta_eq_zero_re
+justified theorem LFunction_ne_zero_of_half_lt_re
+justified theorem LFunction_eq_zero_re
+justified theorem LFunction_eq_zero_re_of_isPrimitive
+Checker elapsed 18:23.08, peak RSS 8436860 KiB
+
+Full replay elapsed_s user_s system_s max_process_rss_KiB
+1154.15	5393.51	96.49	8436860
+Cgroup memory.max, memory.peak, memory.swap.peak, memory.events:
+10737418240
+10737418240
+0
+low 0
+high 0
+max 9464
+oom 0
+oom_kill 0
+oom_group_kill 0
+sock_throttled 0

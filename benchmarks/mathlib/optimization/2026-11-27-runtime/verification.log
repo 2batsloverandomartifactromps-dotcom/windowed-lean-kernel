@@ -1,0 +1,53 @@
+Code commit 2305659, Lean 4.36.0, allowed axioms propext, Classical.choice, Quot.sound.
+
+final-audit.log
+Checked 43362 declarations with no errors
+Checked 46237 declarations with no errors
+Checked 3107 declarations with no errors
+
+final-trust.log
+trust surface: 25 escapes in 7 allowlisted files (787 scanned); 0 outside the allowlist
+
+final-tests.log
+python3 prepare-kernel.py
+python3 -B test_replay.py
+all replay checks passed
+python3 -B test_incremental.py
+all 12 incremental differential scenarios passed
+python3 -B test_module_graph.py
+module graph verified fresh checks, sibling reuse, and invalidation
+packed expression IDs match the reference map
+timeout 60s lake env lean --run test_shared_expr.lean 32768 32768
+shared DAG, memo-height, collision, domain, universe and constant arity checks passed
+
+portable-final-tests.log
+all replay checks passed
+all 12 incremental differential scenarios passed
+module graph verified fresh checks, sibling reuse, and invalidation
+
+package-check.log
+pristine 12 exact packaged sources, repeat prepare passed
+pristine foreign modification preserved
+previous 12 exact packaged sources, repeat prepare passed
+previous foreign modification preserved
+
+all-upgrades.log
+270d7c58af01ff8e42183de9fe510caf58cec63b upgraded to 12 exact packaged source blobs
+a34b4d72458ad9c23b741fd4b4c5685c43769bd4 upgraded to 12 exact packaged source blobs
+15a9031568a3ac796180802069363202c859713d upgraded to 12 exact packaged source blobs
+80119cc337187b28e8aa2c41fdbb11a71fc057da upgraded to 12 exact packaged source blobs
+29ea383dfdab73ec71d76f6cfb9391763563dda9 upgraded to 12 exact packaged source blobs
+23a948d1e352cbd98744b788d6dbc892a2c40428 upgraded to 12 exact packaged source blobs
+ef1d43cda19590414521b4348ef0fb7c56601c07 upgraded to 12 exact packaged source blobs
+2aab93939bcba6ab8ba8aac4545751439e184adf upgraded to 12 exact packaged source blobs
+a37e734bd62d88a0d6bb7488b163923a8e0c514b upgraded to 12 exact packaged source blobs
+repeat preparation passed
+
+scanner-nanoda-final.log
+Checked 5012 declarations with no errors
+
+universe-nanoda.log
+Checked 3432 declarations with no errors
+
+reduction-height-audit.log
+Checked 3499 declarations with no errors
