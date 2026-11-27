@@ -24,10 +24,16 @@ def readSizes (plan : FilePath) : IO (List Nat) := do
 
 inductive Selection where
   | hit
-  | resume (snapshot : Snapshot)
+  | resume (snapshot : Snapshot) (positionedAtAnchor : Bool)
   | full (snapshot : Snapshot)
 
+structure Previous where
+  snapshot : Snapshot
+  anchor : Nat
+  parserReady : Bool
+
 private abbrev block := WindowByteCompare.block
+private abbrev maxReplayBytes := 128 * block
 
 private def planPath (plan : FilePath) (i : Nat) : FilePath := plan / s!"{i}.plan"
 
@@ -96,22 +102,33 @@ private def prefixMatches (old next : Snapshot) (anchor : Nat) : IO Bool := do
   -- An interior checkpoint cannot rely on the parser synthesizing a final newline.
   return (← compareBytes old.solution next.solution prefixSizes.sum) == some true
 
+/-- Called after a matching prefix has positioned both packed plan files immediately
+before the anchor's last retirement plan. A match consumes that plan as well. -/
+private def anchorPlanMatches (old next : Snapshot) (anchor : Nat) : IO Bool := do
+  let some length := old.planLengths[anchor - 1]? | return false
+  unless next.planLengths[anchor - 1]? == some length do return false
+  return (← compareBytes old.plans next.plans length).isSome
+
 /-- A hit compares the files against the snapshot used to check the previous
-certificate. On a miss, snapshot the current files before deciding whether to
-reuse the prefix. The last plan in that prefix is executed on the new input
-since its retirement decisions affect only the next window. -/
-def select (previous : Option (Snapshot × Nat)) (solution plan : FilePath)
+certificate. A positioned resume also matches the last prefix plan and leaves
+the new handles at the start of the suffix. A small prefix can be replayed when
+the parser checkpoint is unavailable. Large prefixes use a full check in that
+case to avoid duplicating their parsed objects alongside the old certificate. -/
+def select (previous : Option Previous) (solution plan : FilePath)
     (refresh : Bool) (windows : Option Nat) : IO Selection := do
   let sizes ← readSizes plan
   let nextAnchor := anchorFor sizes windows
   if nextAnchor > sizes.length then throw (IO.userError "checkpoint exceeds the number of windows")
-  if let some (old, anchor) := previous then
+  if let some ⟨old, anchor, _⟩ := previous then
     if !refresh && anchor == nextAnchor && old.sizes == sizes && (← hitMatches old solution plan) then
       return .hit
   let next ← snapshot solution plan sizes
-  if let some (old, anchor) := previous then
-    if !refresh && anchor > 0 && anchor ≤ nextAnchor && (← prefixMatches old next anchor) then
-      return .resume next
+  if let some ⟨old, anchor, parserReady⟩ := previous then
+    let replay := (sizes.take anchor).sum ≤ maxReplayBytes
+    if !refresh && anchor > 0 && anchor ≤ nextAnchor && (parserReady || replay) &&
+        (← prefixMatches old next anchor) then
+      if parserReady && (← anchorPlanMatches old next anchor) then return .resume next true
+      if replay then return .resume next false
   return .full next
 
 end WindowInputs

@@ -140,34 +140,46 @@ private def readWindow (h : IO.FS.Handle) (readPlan : Nat → IO ByteArray) (w s
   let st ← IO.ofExcept (retire parsed (← readPlan w))
   return (next, st, records)
 
+private structure ParserCheckpoint where
+  line : Nat
+  tables : InputTables
+
 private structure SolutionAnchor where
   windows : Nat
   cert : Certified
+  parser : Option ParserCheckpoint
 
 private structure CheckedSolution where
   finished : Finished
   anchor : Option SolutionAnchor
 
-/-- Reconstruct parser state from the matching prefix, then extend its certificate
-with the newly checked windows. The declaration arrays stay local to each window. -/
+/-- Continue from a positioned parser checkpoint or reconstruct the parser state
+before extending the certificate. The declaration arrays stay local to each window. -/
 private def checkSolution (h : IO.FS.Handle) (readPlan : Nat → IO ByteArray) (workers : Nat)
     (sizes : List Nat) (keep : Option Nat := none) (resume : Option SolutionAnchor := none) :
     IO CheckedSolution := do
   let total := sizes.length
-  let initial := resume.getD ⟨0, WindowKernel.empty⟩
-  let skip := initial.windows
+  let ⟨skip, initialCert, parser⟩ := resume.getD ⟨0, WindowKernel.empty, none⟩
   if let some anchor := keep then
     unless skip ≤ anchor && anchor ≤ total do throw (IO.userError "invalid anchor window count")
-  let mut st : InputTables := {}
-  let mut cert := initial.cert
-  let mut kept := if keep == some skip then some initial else none
+  -- Keep the parser only when at most one window overlaps it on the way to EOF.
+  let keepParser := keep.any fun anchor => anchor > 0 && total ≤ anchor + 1
+  let startAt := if parser.isSome then skip else 0
+  let mut kept :=
+    if keep == some startAt then
+      some ⟨startAt, initialCert, if keepParser then parser else none⟩
+    else none
+  let ⟨initialLine, initialTables⟩ := parser.getD ⟨0, {}⟩
+  let mut st := initialTables
+  let mut cert := initialCert
   let mut replayed := 0
   let mut readMs := 0
   let mut prepareMs := 0
   let mut checkMs := 0
-  let mut line := 0
-  let mut w := 0
-  for size in sizes do
+  let mut line := initialLine
+  let mut w := startAt
+  if startAt > 0 then IO.eprintln s!"continued parser after window {startAt}"
+  for size in sizes.drop startAt do
     let start ← IO.monoMsNow
     let (next, fresh, records) ← readWindow h readPlan w size line (w+1 == total) st
     st := fresh
@@ -190,8 +202,8 @@ private def checkSolution (h : IO.FS.Handle) (readPlan : Nat → IO ByteArray) (
       checkMs := checkMs + ((← IO.monoMsNow) - indexedAt)
     line := next
     w := w+1
-    if keep == some w && w != skip then
-      kept := some ⟨w, cert⟩
+    if keep == some w then
+      kept := some ⟨w, cert, if keepParser then some ⟨line, st⟩ else none⟩
     if w == 1 || w % 25 == 0 || w == total then
       let progress := if w ≤ skip then s!"replayed {replayed}" else s!"checked {cert.count}"
       IO.eprintln s!"window {w}/{total}, {progress} declarations, {st.carried.size} carried expression IDs"
@@ -318,19 +330,23 @@ private def selectSolution (request : WorkerRequest) (workers : Nat)
     IO (ResidentSolution × Nat) := do
   let previous := if request.refresh then none else previous
   let prior := previous.bind fun old =>
-    old.checked.anchor.map fun anchor => (old.input, anchor.windows)
+    old.checked.anchor.map fun anchor =>
+      ⟨old.input, anchor.windows, anchor.parser.isSome⟩
   match ← WindowInputs.select prior request.solution request.plan
       request.refresh request.windows with
   | .hit =>
     let some old := previous | throw (IO.userError "no checked solution to reuse")
     return (old, old.checked.finished.count)
-  | .resume snap =>
+  | .resume snap positionedAtAnchor =>
     let some old := previous | throw (IO.userError "no checked prefix to resume")
-    let some anchor := old.checked.anchor | throw (IO.userError "no checked prefix to resume")
+    let some ⟨windows, cert, parser⟩ := old.checked.anchor |
+      throw (IO.userError "no checked prefix to resume")
     let keep := WindowInputs.anchorFor snap.sizes request.windows
-    let reused := anchor.cert.count
-    snap.rewind
-    let checked ← checkSolution snap.solution snap.readPlan workers snap.sizes (some keep) (some anchor)
+    let parser := if positionedAtAnchor then parser else none
+    if parser.isNone then snap.rewind
+    let reused := cert.count
+    let checked ← checkSolution snap.solution snap.readPlan workers snap.sizes (some keep)
+      (some ⟨windows, cert, parser⟩)
     return (⟨snap, checked, none⟩, reused)
   | .full snap =>
     let keep := WindowInputs.anchorFor snap.sizes request.windows
