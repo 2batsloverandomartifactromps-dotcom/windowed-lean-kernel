@@ -1,0 +1,5 @@
+phase	wall_s	checked	reused	checked_modules
+seed	0.08989	26	0	Bench.B0D0,Bench.B0D1,Bench.B0D2,Bench.B0D3,Bench.B1D0,Bench.B1D1,Bench.B1D2,Bench.B1D3,Bench.B2D0,Bench.B2D1,Bench.B2D2,Bench.B2D3,Bench.B3D0,Bench.B3D1,Bench.B3D2,Bench.B3D3,Bench.B4D0,Bench.B4D1,Bench.B4D2,Bench.B4D3,Bench.B5D0,Bench.B5D1,Bench.B5D2,Bench.B5D3,Bench.Base,Bench.Root
+repeat	0.04240	0	26	""
+leaf_edit	0.03986	3	23	Bench.B0D2,Bench.B0D3,Bench.Root
+full_refresh	0.07061	26	0	Bench.B0D0,Bench.B0D1,Bench.B0D2,Bench.B0D3,Bench.B1D0,Bench.B1D1,Bench.B1D2,Bench.B1D3,Bench.B2D0,Bench.B2D1,Bench.B2D2,Bench.B2D3,Bench.B3D0,Bench.B3D1,Bench.B3D2,Bench.B3D3,Bench.B4D0,Bench.B4D1,Bench.B4D2,Bench.B4D3,Bench.B5D0,Bench.B5D1,Bench.B5D2,Bench.B5D3,Bench.Base,Bench.Root

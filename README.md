@@ -4,7 +4,7 @@ This project verifies Lean declaration exports and compiled module dependency gr
 
 ## Measured result
 
-The [incremental and full-replay measurements](benchmarks/mathlib/incremental/README.md) cover whole mathlib and changes to a compiled dependency graph. The [earlier kernel optimization benchmark](benchmarks/mathlib/optimization/README.md) measures the current checker against the previous executable. The [original whole-mathlib benchmark](benchmarks/mathlib/README.md) includes the peer comparison. The windowed checker verified the complete 6.33 GB library export under a hard 2 GiB limit with cold input files and zero swap.
+The incremental benchmark covers whole mathlib and edits to a compiled dependency graph. The checker verified the complete 6.33 GB library export under a hard 2 GiB limit with cold input files and zero swap. The earlier benchmarks record the previous checker build and compare four other kernels. [Incremental measurements](benchmarks/mathlib/incremental/README.md) · [Previous optimization](benchmarks/mathlib/optimization/README.md) · [Peer comparison](benchmarks/mathlib/peers/README.md)
 
 On 25 November 2026 this machine accepted all 1,468,418 solution declarations and justified all five targets in the 51,692-declaration challenge. The checker peaked at **8.06 GiB RSS**. The entire run, including digest checks, planning, decompression, and theorem comparison, peaked at **9.04 GiB** under a 16 GiB cgroup limit with swap disabled. It took **34 minutes 15 seconds** from cached compressed inputs. [Local verification log](verification.log)
 
@@ -45,7 +45,7 @@ Pass `-` in place of the solution path to read it from client stdin. A pipe is s
 
 For an edited solution, regenerate the plan. By default the worker keeps one certificate at the end of the penultimate window. If the prefix and its retirement plans match, the worker resumes the retained parser and certificate at the boundary and type-checks the suffix. When the boundary plan changes, it can rebuild parser tables for a prefix of up to 128 MiB using the new plan. Larger incompatible prefixes, edits before the checkpoint, or a missing literal newline at a reused boundary trigger a full check. Choose a stable earlier boundary with `--checkpoint-windows N` when repeatedly editing a larger suffix. A large, explicitly earlier checkpoint retains its parser objects across a longer suffix. Smaller windows give finer checkpoint granularity. The client reports the number of solution declarations reused and checked.
 
-The worker keeps the certificate in its own process with one retained parser checkpoint where needed. Its two disk files hold exact input bytes and plan bytes in unlinked, read-only snapshots. The operating system releases them when the worker exits. An edited input can temporarily require space for both snapshots. The default per-project session directory is under `/var/tmp`. To choose a disk with more space, pass `--session-dir /path/to/private-dir` before `verify` or `stop`. The worker stops after 15 minutes idle. Set `WINDOW_CACHE_IDLE_SECONDS=0` before starting it to keep it alive until stopped. Stopping, rebuilding the executable, or restarting the machine causes the next request to start fresh. Concurrent clients share one worker and their requests run in sequence.
+The worker keeps the certificate in its own process with one retained parser checkpoint where needed. Use `--checkpoint-windows 0` to keep only whole-solution reuse and release intermediate parser state. Its two disk files hold exact input bytes and plan bytes in unlinked, read-only snapshots. The operating system releases them when the worker exits. An edited input can temporarily require space for both snapshots. The default per-project session directory is under `/var/tmp`. To choose a disk with more space, pass `--session-dir /path/to/private-dir` before `verify` or `stop`. The worker stops after 15 minutes idle. Set `WINDOW_CACHE_IDLE_SECONDS=0` before starting it to keep it alive until stopped. Stopping, rebuilding the executable, or restarting the machine causes the next request to start fresh. Concurrent clients share one worker and their requests run in sequence.
 
 `WindowKernel.Extension.acceptsAppend` proves that extending a certified prefix with a checked batch accepts their exact concatenation under the reference checker. `WindowByteCompare.modelCompare_sound` proves exact prefix equality, length, and the requested end-of-file conditions for the comparison loop that reads the snapshots, under the finite byte-stream model. Actual reads and unlinked file handles rely on the operating system. The model guarantee for the challenge is indexed by its actual bytes. [Kernel proofs](WindowKernel.lean) · [Streaming comparison proof](WindowByteCompare.lean) · [Incremental benchmark](benchmarks/mathlib/incremental/README.md)
 
@@ -81,15 +81,16 @@ The current implementation retains the name and universe tables and the declarat
 
 `verifyBytes` in `WindowCheck.lean` returns a `Receipt` indexed by the actual challenge bytes. Its `sound` field says that con-leche’s reference parser accepts those bytes and their declarations have a model in any set theory satisfying con-leche’s assumptions. Lean reports only `propext`, `Classical.choice`, and `Quot.sound` for `verifyBytes` and `WindowKernel.challenge_model`. The set-theory interface is an explicit hypothesis of the model theorem.
 
-To inspect the axioms or replay the project’s two Lean modules against their imports, run
+To inspect the axioms or replay the export and graph checker proofs against their imports, run
 
 ```sh
-printf 'import WindowCheck\n#print axioms verifyBytes\n#print axioms WindowKernel.challenge_model\n' | lake env lean --stdin
+printf 'import WindowCheck\nimport WindowGraph\n#print axioms verifyBytes\n#print axioms WindowKernel.challenge_model\n#print axioms WindowGraph.checkAllOfPath_models\n' | lake env lean --stdin
 (
   ulimit -s 262144
   export LEAN_STACK_SIZE_KB=262144 LEAN_NUM_THREADS=1
   lake env leanchecker --verbose WindowKernel
   lake env leanchecker --verbose WindowCheck
+  lake env leanchecker --verbose WindowGraph
 )
 ```
 
@@ -97,7 +98,7 @@ The solution parser and lifetime planner supply candidate declarations to the ve
 
 ### Independent audit of the checker
 
-Run `./audit-kernel.sh` to export the checker’s own proof terms and replay them with nanoda, an independent Rust implementation of Lean's kernel. The audit covers the batch and prefix-extension proofs, scanner equivalence, byte comparison, universe substitution, and challenge receipt paths with their transitive dependencies. Nanoda must find every requested declaration and type-check the export with only `propext`, `Classical.choice`, and `Quot.sound` permitted as axioms. This works without downloading a mathematical proof. [nanoda source](https://github.com/ammkrn/nanoda_lib)
+Run `./audit-kernel.sh` to export the checker’s own proof terms and replay them with nanoda, an independent Rust implementation of Lean's kernel. The export audit covers the batch and prefix-extension proofs, the canonical application scanner, byte comparison, universe substitution, and challenge receipt paths. The graph audit covers module acceptance, traversal coverage, and agreement of the models on shared names. Nanoda checks the named declarations and their transitive dependencies with only `propext`, `Classical.choice`, and `Quot.sound` permitted as axioms. [Nanoda source](https://github.com/ammkrn/nanoda_lib) · [Recorded audits](benchmarks/mathlib/incremental/2026-11-27/verification.log)
 
 On 25 November 2026 the exported checker and its proofs occupied 739,798,278 bytes (SHA-256 `700dd1dce7ada69e191cfe9e1697e008b7af455b1bb4cb05fb52e3b912e8dfa7`). In a separate local comparison, the windowed checker and the pinned upstream con-leche both checked this file and justified the same `Nat.add_comm` challenge. The windowed checker used 391,120 KiB peak RSS and took 12.44 seconds, plus 0.53 seconds and 59,412 KiB for the preceding planner process. Upstream used 1,173,536 KiB and took 3.33 seconds. These were single runs with warm input files, 16 solution workers, the default window size, and GNU time measuring each process.
 

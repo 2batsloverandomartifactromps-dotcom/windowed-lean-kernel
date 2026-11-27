@@ -1,0 +1,9 @@
+series	build	trial	prep_stage	prep_s	check_s	wall_s	cpu_s	peak_rss_KiB	cgroup_peak_B	swap_B	oom_kills	resident_pages_at_start	verdict
+earlier-control	baseline	before-full-1	plan	5.05	134.48	139.53	428.54	1710264	2147483648	0	0	0/1544469	accepted
+earlier-control	baseline	before-full-2	plan	5.14	162.61	167.75	492.45	1668988	2147483648	0	0	0/1544469	accepted
+earlier-control	baseline	cold-final/1-before	plan	5.55	145.04	150.59	453.77	1748996	2147483648	0	0	0/1544469	accepted
+paired	baseline	cold-final/4-before	plan	8.62	148.41	157.03	464.23	1730868	2147483648	0	0	0/1544469	accepted
+paired	release	compact-full-1	plan	6.04	145.83	151.87	457.31	1752828	2147483648	0	0	0/1544469	accepted
+paired	release	compact-full-2	plan	7.53	144.55	152.08	443.83	1756260	2147483648	0	0	0/1544469	accepted
+paired	baseline	final-before	plan	6.61	141.36	147.97	443.53	1733780	2147483648	0	0	0/1544469	accepted
+peer	gruszka	gruszka-1	pack	4.55	65.68	70.23	70.49	2075964	2147483648	0	0	0/1544469	accepted

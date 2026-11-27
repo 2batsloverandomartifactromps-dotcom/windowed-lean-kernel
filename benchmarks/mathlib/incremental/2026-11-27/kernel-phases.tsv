@@ -1,0 +1,8 @@
+series	build	trial	read_retire_ms	index_mark_ms	declaration_check_ms
+earlier-control	baseline	before-full-1	21448	1749	110536
+earlier-control	baseline	before-full-2	29611	2287	129849
+earlier-control	baseline	cold-final/1-before	23708	1980	118465
+paired	baseline	cold-final/4-before	24538	2034	120949
+paired	release	compact-full-1	21889	2080	120234
+paired	release	compact-full-2	21988	2017	119683
+paired	baseline	final-before	23246	1895	115325

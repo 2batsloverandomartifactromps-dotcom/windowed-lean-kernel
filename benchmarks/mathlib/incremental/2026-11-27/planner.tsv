@@ -1,0 +1,5 @@
+trial	wall_s	user_s	system_s	peak_rss_KiB
+old1	6.17	4.39	1.31	121048
+new1	3.57	3.23	0.32	118112
+new2	3.56	3.23	0.32	118112
+old2	4.54	3.95	0.59	121316

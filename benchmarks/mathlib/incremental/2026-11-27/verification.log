@@ -1,0 +1,17 @@
+make test
+all replay checks passed
+all 11 incremental differential scenarios passed
+module graph verified fresh checks, sibling reuse, and invalidation
+packed expression IDs match the reference map
+
+audit-kernel.sh
+WindowCheck: Checked 41475 declarations with no errors
+WindowGraph: Checked 46150 declarations with no errors
+Permitted axioms: propext, Classical.choice, Quot.sound
+
+trust surface: 25 escapes in 7 allowlisted files (787 scanned); 0 outside the allowlist
+
+Lean axiom reports
+'verifyBytes' depends on axioms: [propext, Classical.choice, Quot.sound]
+'WindowKernel.challenge_model' depends on axioms: [propext, Classical.choice, Quot.sound]
+'WindowGraph.checkAllOfPath_models' depends on axioms: [propext, Classical.choice, Quot.sound]

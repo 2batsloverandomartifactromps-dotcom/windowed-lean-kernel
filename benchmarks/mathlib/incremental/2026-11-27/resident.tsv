@@ -1,0 +1,5 @@
+phase	wall_s	user_s	sys_s	cpu_s	worker_peak_rss_KiB	cgroup_peak_bytes	cgroup_peak_scope	swap_peak_bytes	swap_peak_scope	oom	oom_kills	count	challenge_count	reused	anchor_windows	challenge_reused
+cold_seed	158.990193	465.120000	4.690000	469.810000	1766644	2147483648	request	0	request	0	0	721845	382	0	103	False
+exact_hit	6.937945	0.320000	1.180000	1.500000	1747052	2147483648	request	0	request	0	0	721845	382	721845	103	True
+append	12.886607	5.630000	2.450000	8.080000	1776784	2147483648	request	0	request	0	0	721846	1	711670	103	False
+full_refresh	153.081614	470.840000	4.370000	475.210000	1775692	2147483648	request	0	request	0	0	721846	1	0	103	False
