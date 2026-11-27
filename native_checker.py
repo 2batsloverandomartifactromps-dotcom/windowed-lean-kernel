@@ -89,8 +89,12 @@ def native_link(work, tool, profile_cc, runtime, counts, training):
 def train(work):
     stamp = build_stamp()
     tool = Path(subprocess.check_output(["lean", "--print-prefix"], text=True).strip())
-    cc = os.environ.get("PROFILE_CLANG", str(tool / "bin/clang"))
-    profdata = os.environ.get("LLVM_PROFDATA") or shutil.which("llvm-profdata")
+    local_tools = str(ROOT / ".lake/profile-llvm/bin")
+    cc = (os.environ.get("PROFILE_CLANG") or shutil.which("clang", path=local_tools) or
+          shutil.which("clang") or str(tool / "bin/clang"))
+    compiler_dir = str(Path(shutil.which(cc) or cc).resolve().parent)
+    profdata = (os.environ.get("LLVM_PROFDATA") or shutil.which("llvm-profdata", path=compiler_dir) or
+                shutil.which("llvm-profdata"))
     library = "libclang_rt.profile-x86_64.a"
     runtime = Path(subprocess.check_output([cc, "--print-file-name=" + library], text=True).strip())
     if not profdata or not runtime.is_file():
