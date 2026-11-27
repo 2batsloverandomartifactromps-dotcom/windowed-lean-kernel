@@ -7,9 +7,75 @@ import ConLeche.Driver.Run
 import ConLeche.Frontend.Prelude
 import ConLeche.Verify.Cached.Justify
 import ConLeche.Verify.Frontend.Prepare
+import ConLeche.Verify.Frontend.Lines
 import ConLeche.Verify.IsModelRecords
 
 open ConLeche ConLeche.Frontend ConLeche.Cached WindowKernel
+
+namespace WindowKernel
+
+/-- Once the newline is present, further bytes cannot change its record,
+its continuation position, or the byte offset of an error. -/
+theorem scanLineFwd_extend (front back : ByteArray) (i : USize)
+    (hi : i.toNat ≤ front.size) (hs : (front ++ back).size < USize.size)
+    (hn : 10 ∈ tailAt front i) :
+    scanLineFwd (front ++ back) i = scanLineFwd front i := by
+  have hf : front.size < USize.size := by rw [ByteArray.size_append] at hs; omega
+  have ht : tailAt (front ++ back) i = tailAt front i ++ back.data.toList := by
+    simp only [tailAt, bytes_eq_of_size_lt hs, bytes_eq_of_size_lt hf, ByteArray.data_append,
+      Array.toList_append]
+    rw [List.drop_append_of_le_length (by simpa using hi)]
+  obtain ⟨pre, rest, hd, hl⟩ := split_first_nl hn
+  rw [scanLineFwd_eq, scanLineFwd_eq, scanLineSpec, scanLineSpec, ht, hd,
+    List.append_assoc, List.cons_append]
+  rcases naiveLine_local pre hl with ⟨r, hr⟩ | ⟨tag, remaining, hrem, hr⟩
+  · rw [hr rest, hr (rest ++ back.data.toList)]
+    simp only [posAt, List.length_append, List.length_cons]
+    congr 2
+    omega
+  · rw [hr rest, hr (rest ++ back.data.toList)]
+    simp only [posAt, List.length_append, List.length_cons, ScanRes.err.injEq, ScanErr.mk.injEq,
+      and_true]
+    have := hrem.length_le
+    omega
+
+/-- Translate scanner coordinates from a chunk to the same chunk after a byte
+prefix. Position zero is the scanner's end-of-buffer sentinel. -/
+def offsetLineScan (offset : Nat) : ScanRes LineRec → ScanRes LineRec
+  | .err e => .err { e with offset := offset + e.offset }
+  | .ok r j => .ok r (if j = 0 then 0 else (offset + j.toNat).toUSize)
+
+theorem scanLineFwd_prepend (carry chunk : ByteArray) (i : USize)
+    (hi : i.toNat ≤ chunk.size) (hs : (carry ++ chunk).size < USize.size) :
+    scanLineFwd (carry ++ chunk) (carry.size + i.toNat).toUSize =
+      offsetLineScan carry.size (scanLineFwd chunk i) := by
+  have hc : chunk.size < USize.size := by rw [ByteArray.size_append] at hs; omega
+  have he : carry.size + i.toNat < USize.size := by rw [ByteArray.size_append] at hs; omega
+  have hpos : (carry.size + i.toNat).toUSize.toNat = carry.size + i.toNat :=
+    USize.toNat_ofNat_of_lt' he
+  have ht : tailAt (carry ++ chunk) (carry.size + i.toNat).toUSize = tailAt chunk i := by
+    simp only [tailAt, bytes_eq_of_size_lt hs, bytes_eq_of_size_lt hc, ByteArray.data_append,
+      Array.toList_append, hpos]
+    rw [List.drop_append]
+    simp [ByteArray.size_data]
+  have hib : i.toNat ≤ (bytes chunk).length := by
+    simpa [bytes_eq_of_size_lt hc] using hi
+  rw [scanLineFwd_eq, scanLineFwd_eq]
+  rcases scanLineSpec_cases chunk i hib with ⟨tag, rest, hline, hscan⟩ |
+    ⟨r, rest, hline, hscan⟩ | ⟨r, rest, hline, hscan, _, hmore, hj, _⟩
+  · rw [hscan, scanLineSpec, ht, hline]
+    simp only [offsetLineScan, hpos, posAt, Nat.add_assoc]
+  · rw [hscan, scanLineSpec, ht, hline]
+    simp only [offsetLineScan, ite_true]
+  · have hn : (posAt i.toNat (tailAt chunk i) rest).toUSize ≠ 0 := by
+      intro h
+      rw [h] at hj
+      simp at hj
+      omega
+    rw [hscan, scanLineSpec, ht, hline, offsetLineScan, ite_eq_right hn, hj, hpos]
+    simp only [posAt, Nat.add_assoc]
+
+end WindowKernel
 
 /-- Consecutive expression IDs in this window use an array. Older live roots use a
 sparse table. Expressions are immutable; evicting a root preserves its shared children
@@ -62,7 +128,7 @@ theorem WindowKernel.consume_recentApp (s : InputTables) (i fn arg : Nat)
 
 /-- Keep the recent array separate while scanning. Applications whose two children
 are in that array use the same constructor as `consume`, with direct indexed reads. -/
-private partial def scanWindow (b : @& ByteArray) (i stop : USize) (line : Nat)
+private partial def scanWindow (b : @& ByteArray) (i stop : USize) (line offset : Nat)
     (symbols : StateD) (base : Nat) (recent : Array Expr) (carried : LiveRoots) :
     Except String (Nat × InputTables) := do
   if i >= stop then return (line, ⟨symbols, base, recent, carried⟩)
@@ -72,18 +138,18 @@ private partial def scanWindow (b : @& ByteArray) (i stop : USize) (line : Nat)
     if h : id = base + recent.size ∧ base ≤ fn ∧ base ≤ arg ∧
         fn - base < recent.size ∧ arg - base < recent.size then
       let recent := pushRecentApp base recent fn arg h.2.2.2.1 h.2.2.2.2
-      return ← scanWindow b j stop (line+1) symbols base recent carried
+      return ← scanWindow b j stop (line+1) offset symbols base recent carried
     match consume ⟨symbols, base, recent, carried⟩ (.expr id (.app fn arg)) with
     | .error msg => throw s!"line {line+1}: {msg}"
-    | .ok s => return ← scanWindow b j stop (line+1) s.symbols s.base s.recent s.carried
+    | .ok s => return ← scanWindow b j stop (line+1) offset s.symbols s.base s.recent s.carried
   match scanLineFwd b i with
-  | .err e => throw s!"line {line+1}: {e.render}"
+  | .err e => throw s!"line {line+1}: {({ e with offset := offset + e.offset }).render}"
   | .ok r j =>
     if !r.placed (line == 0) then throw s!"misplaced record at line {line+1}"
     if j == 0 || j <= i || j > stop then throw s!"unterminated line at {line+1}"
     match consume ⟨symbols, base, recent, carried⟩ r with
     | .error msg => throw s!"line {line+1}: {msg}"
-    | .ok s => scanWindow b j stop (line+1) s.symbols s.base s.recent s.carried
+    | .ok s => scanWindow b j stop (line+1) offset s.symbols s.base s.recent s.carried
 
 private def word (b : @& ByteArray) (i : Nat) : Nat :=
   b[i]!.toNat + 256*b[i+1]!.toNat + 65536*b[i+2]!.toNat + 16777216*b[i+3]!.toNat
@@ -109,6 +175,47 @@ private def completeEnd (b : @& ByteArray) (n : Nat) : Nat :=
   | 0 => 0
   | i+1 => if b[i]! == 10 then i+1 else completeEnd b i
 
+private def firstEnd (b : @& ByteArray) (i : Nat) : Nat :=
+  if h : i < b.size then
+    if b[i] == 10 then i + 1 else firstEnd b (i + 1)
+  else 0
+termination_by b.size - i
+decreasing_by omega
+
+theorem WindowKernel.firstEnd_spec (b : ByteArray) (i j : Nat)
+    (hij : i ≤ j) (hj : j < b.size) (newline : b[j] = 10) :
+    i < firstEnd b i ∧ firstEnd b i ≤ j + 1 ∧ b[firstEnd b i - 1]! = 10 := by
+  have hi : i < b.size := by omega
+  rw [firstEnd, dite_eq_left hi]
+  split
+  · rename_i h
+    refine ⟨by omega, by omega, ?_⟩
+    simpa only [Nat.add_sub_cancel, getElem!_pos b i hi] using beq_iff_eq.mp h
+  · rename_i h
+    have hne : i ≠ j := by
+      intro same
+      subst j
+      simp [newline] at h
+    have ih := WindowKernel.firstEnd_spec b (i + 1) j (by omega) hj newline
+    exact ⟨by omega, ih.2⟩
+termination_by b.size - i
+decreasing_by omega
+
+private def scanRows (tail chunk : @& ByteArray) (stop line : Nat) (st : InputTables) :
+    Except String (Nat × InputTables) := do
+  if tail.isEmpty then
+    return ← scanWindow chunk 0 stop.toUSize line 0 st.symbols st.base st.recent st.carried
+  if tail.size + chunk.size ≥ USize.size then
+    return ← scanWindow (tail ++ chunk) 0 (tail.size + stop).toUSize line 0
+      st.symbols st.base st.recent st.carried
+  let split := firstEnd chunk 0
+  -- Copy the one row that straddles the reads. All following rows can use the
+  -- fresh buffer, with the carried length added only to syntax error offsets.
+  let first := tail ++ chunk.extract 0 split
+  let (line, st) ← scanWindow first 0 first.usize line 0
+    st.symbols st.base st.recent st.carried
+  scanWindow chunk split.toUSize stop.toUSize line tail.size st.symbols st.base st.recent st.carried
+
 private partial def readRows (h : IO.FS.Handle) (remaining line : Nat) (last : Bool)
     (st : InputTables) (tailBytes : ByteArray := .empty) : IO (Nat × InputTables) := do
   let chunk ← h.read (min remaining (4*1024*1024)).toUSize
@@ -122,9 +229,7 @@ private partial def readRows (h : IO.FS.Handle) (remaining line : Nat) (last : B
   if endPos == 0 then
     return ← readRows h remaining line last st (tailBytes ++ chunk)
   let suffix := chunk.extract endPos chunk.size
-  let data := if tailBytes.isEmpty then chunk else tailBytes ++ chunk
-  let (next, parsed) ← IO.ofExcept (scanWindow data 0 (data.size-suffix.size).toUSize line
-    st.symbols st.base st.recent st.carried)
+  let (next, parsed) ← IO.ofExcept (scanRows tailBytes chunk endPos line st)
   if remaining == 0 then return (next, parsed)
   readRows h remaining next last parsed suffix
 

@@ -153,6 +153,20 @@ def main():
         run(True, "justified axiom windowIdentity")
         append_app(canonical, carried=(1,))
         run(False, "line 11: evicted expression 0 is needed again")
+
+        def append_split_app(row, following=b""):
+            # The first 4 MiB read ends eight bytes into the application row.
+            padding = b" " * (4 * 1024 * 1024 - 8 - len(before_app))
+            solution.write_bytes(padding + before_app + row + following)
+            (plan / "sizes").write_text(f"{solution.stat().st_size}\n")
+            (plan / "0.plan").write_bytes(struct.pack("<I", 0))
+
+        append_split_app(canonical, b'{"bvar":0,"ie":8}\n')
+        run(True, "justified axiom windowIdentity")
+        append_split_app(canonical.replace(b'"app"', b'"apq"', 1))
+        run(False, "line 11: unknown key (byte 1)")
+        append_split_app(canonical, b"?\n")
+        run(False, f"line 12: expected a JSON object (byte {len(canonical)})")
     print("all replay checks passed")
 
 
