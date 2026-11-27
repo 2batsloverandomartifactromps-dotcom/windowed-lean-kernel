@@ -1,6 +1,6 @@
 name = "window-kernel"
 version = "0.1.0"
-defaultTargets = ["window-check"]
+defaultTargets = ["window-check", "window-graph"]
 
 [[require]]
 name = "con-leche"
@@ -14,9 +14,6 @@ roots = ["WindowKernel", "LiveRoots", "WindowScan", "WindowInputs", "WindowByteC
 [[lean_exe]]
 name = "window-check"
 root = "WindowCheck"
-
-[[lean_lib]]
-name = "WindowGraph"
 
 [[lean_exe]]
 name = "window-graph"

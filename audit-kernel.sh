@@ -8,13 +8,17 @@ fi
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 python3 prepare-kernel.py
-lake build WindowCheck
-roots=(WindowKernel.extend WindowKernel.checkPreparedIO WindowKernel.checkPreparedExtensionIO
+lake build +WindowCheck +WindowGraph
+flat=(WindowKernel.extend WindowKernel.checkPreparedIO WindowKernel.checkPreparedExtensionIO
        WindowKernel.Extension.acceptsAppend WindowKernel.Certified.acceptsPrefix
        WindowKernel.accepted WindowKernel.challenge_model verifyBytes verifyResidentBytes
        ConLeche.Expr.instLevelParams_spec WindowKernel.scanCanonicalApp_eq WindowKernel.consume_recentApp
        WindowByteCompare.modelCompare_sound CachedReceipt.reuse CachedReceipt.reuse_some_iff)
-python3 - "$scratch/nanoda.json" "${roots[@]}" <<'PY'
+graph=(WindowGraph.checkModuleG_accept WindowGraph.checkAllG_covers WindowGraph.checkAllOfPath_models)
+audit() {
+local module=$1
+shift
+python3 - "$scratch/nanoda.json" "$@" <<'PY'
 import json, sys
 from pathlib import Path
 Path(sys.argv[1]).write_text(json.dumps(dict(use_stdin=True, num_threads=4, nat_extension=True,
@@ -23,10 +27,10 @@ Path(sys.argv[1]).write_text(json.dumps(dict(use_stdin=True, num_threads=4, nat_
     print_success_message=True)))
 PY
 
-lake env leanexport WindowCheck -- "${roots[@]}" |
+lake env leanexport "$module" -- "$@" |
     lake env nanoda_bin "$scratch/nanoda.json" > "$scratch/audit.log"
 # The pretty printer alone can report a missing root with exit status zero.
-python3 - "$scratch/audit.log" "${roots[@]}" <<'PY'
+python3 - "$scratch/audit.log" "$@" <<'PY'
 import re, sys
 from pathlib import Path
 output = Path(sys.argv[1]).read_text()
@@ -38,3 +42,7 @@ if not re.fullmatch(r"Checked [1-9][0-9]* declarations with no errors", last):
     sys.exit(output[-2000:])
 print(last)
 PY
+}
+
+audit WindowCheck "${flat[@]}"
+audit WindowGraph "${graph[@]}"

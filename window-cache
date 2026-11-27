@@ -7,14 +7,17 @@ import json
 import os
 from pathlib import Path
 import resource
+import shutil
 import socket
 import stat
 import subprocess
 import sys
+import tempfile
 
 
 ROOT = Path(__file__).resolve().parent
-CHECKER = ROOT / ".lake/build/bin/window-check"
+BIN = ROOT / ".lake/build/bin"
+CHECKERS = {"verify": BIN / "window-check", "graph": BIN / "window-graph"}
 REQUEST_LIMIT = 65536
 
 
@@ -30,10 +33,10 @@ def private_directory(path):
         raise ValueError(f"session directory must be owner-only: {path}")
 
 
-def build_id():
+def build_id(path):
     # Restart a resident process after the local executable has been rebuilt.
-    info = CHECKER.stat()
-    return [info.st_dev, info.st_ino, info.st_size, info.st_ctime_ns]
+    info = path.stat()
+    return (path, info.st_dev, info.st_ino, info.st_size, info.st_ctime_ns)
 
 
 def line(value):
@@ -81,10 +84,68 @@ def connect(directory, start):
                 raise
 
 
-def stop_worker(worker):
-    if worker.stdin:
-        worker.stdin.close()
-    worker.wait()
+class Worker:
+    def __init__(self, directory):
+        self.env = dict(os.environ, TMPDIR=str(directory))
+        self.env.setdefault("LEAN_STACK_SIZE_KB", "262144")
+        self.process = None
+        self.binary = None
+        self.scratch = None
+        self.lease = None
+        self.directory = directory
+        # A killed parent can leave an active Lean child. Its inherited lease
+        # keeps concurrent startup from deleting a snapshot still in use.
+        for marker in directory.glob("graph-work-*/.window-cache-lease"):
+            try:
+                with marker.open("rb") as lease:
+                    fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    shutil.rmtree(marker.parent)
+            except (FileNotFoundError, BlockingIOError):
+                pass
+
+    def close(self):
+        if self.process is not None:
+            try:
+                self.process.stdin.close()
+            except BrokenPipeError:
+                pass
+            self.process.wait()
+            self.process.stdout.close()
+            self.process = None
+        if self.lease:
+            self.lease.close()
+            self.lease = None
+        if self.scratch:
+            self.scratch.cleanup()
+            self.scratch = None
+
+    def check(self, kind, data):
+        path = CHECKERS[kind]
+        identity = build_id(path)
+        if (data.get("mode") == "full" or self.binary != identity or
+                self.process is None or self.process.poll() is not None):
+            self.close()
+            env = self.env
+            if kind == "graph":
+                self.scratch = tempfile.TemporaryDirectory(prefix="graph-work-", dir=self.directory)
+                self.lease = (Path(self.scratch.name) / ".window-cache-lease").open("xb")
+                fcntl.flock(self.lease, fcntl.LOCK_EX)
+                env = dict(env, TMPDIR=self.scratch.name)
+            self.process = subprocess.Popen([path, "--worker"], stdin=subprocess.PIPE,
+                                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                            pass_fds=(self.lease.fileno(),) if self.lease else (),
+                                            env=env)
+            self.binary = identity
+        self.process.stdin.write(line(data))
+        self.process.stdin.flush()
+        answer = self.process.stdout.readline()
+        if not answer:
+            self.close()
+            raise RuntimeError("the Lean worker exited during verification")
+        reply = json.loads(answer)
+        if not reply.get("ok"):
+            self.close()
+        return reply
 
 
 def serve(directory, fd):
@@ -95,81 +156,75 @@ def serve(directory, fd):
         resource.setrlimit(resource.RLIMIT_STACK, (target if hard < 0 else min(hard, target), hard))
     address = directory / "socket"
     inode = address.lstat().st_ino
+    worker = Worker(directory)
     try:
         with socket.socket(fileno=fd) as listener:
             listener.settimeout(idle or None)
-            env = dict(os.environ, TMPDIR=str(directory))
-            env.setdefault("LEAN_STACK_SIZE_KB", "262144")
-            binary = build_id()
-            with subprocess.Popen([CHECKER, "--worker"], stdin=subprocess.PIPE,
-                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                  env=env) as worker:
+            while True:
                 try:
-                    while True:
-                        try:
-                            client, _ = listener.accept()
-                        except TimeoutError:
-                            break
-                        with client, client.makefile("rb") as reader:
-                            done = False
-                            try:
-                                request = json.loads(reader.readline(REQUEST_LIMIT + 1))
-                                if request.get("stop") or request.get("build") != binary:
-                                    remove_socket(address, inode)
-                                    stop_worker(worker)
-                                    done = True
-                                    reply = {"ok": True, "restart": not request.get("stop")}
-                                else:
-                                    worker.stdin.write(line(request["check"]))
-                                    worker.stdin.flush()
-                                    answer = worker.stdout.readline()
-                                    if not answer:
-                                        raise RuntimeError("the Lean worker exited during verification")
-                                    reply = json.loads(answer)
-                            except (OSError, ValueError, KeyError, RuntimeError) as error:
-                                reply = {"ok": False, "message": str(error)}
-                                done = worker.poll() is not None
-                            try:
-                                client.sendall(line(reply))
-                            except OSError:
-                                pass
-                            if done:
-                                break
-                finally:
-                    if worker.poll() is None:
-                        stop_worker(worker)
+                    client, _ = listener.accept()
+                except TimeoutError:
+                    break
+                with client, client.makefile("rb") as reader:
+                    stopping = False
+                    try:
+                        raw = reader.readline(REQUEST_LIMIT + 1)
+                        if len(raw) > REQUEST_LIMIT:
+                            raise ValueError("oversized request")
+                        message = json.loads(raw)
+                        if message.get("stop"):
+                            stopping = True
+                            remove_socket(address, inode)
+                            worker.close()
+                            reply = {"ok": True}
+                        else:
+                            reply = worker.check(message["backend"], message["check"])
+                    except (OSError, ValueError, KeyError, RuntimeError) as error:
+                        reply = {"ok": False, "message": str(error)}
+                    try:
+                        client.sendall(line(reply))
+                    except OSError:
+                        pass
+                    if stopping:
+                        break
     finally:
+        worker.close()
         remove_socket(address, inode)
 
 
 def request(directory, data):
-    stopping = data.get("stop", False)
-    for _ in range(3):
-        sock = connect(directory, not stopping)
+    for attempt in range(2):
+        sock = connect(directory, not data.get("stop"))
         if sock is None:
             return {"ok": True}
         with sock, sock.makefile("rb") as reader:
-            sock.sendall(line(data))
-            buf = reader.readline()
-        if not buf:
+            try:
+                sock.sendall(line(data))
+                buf = reader.readline()
+            except (BrokenPipeError, ConnectionResetError):
+                buf = b""
+        if buf:
+            return json.loads(buf)
+        if attempt:
             raise RuntimeError("the checker service closed the connection")
-        response = json.loads(buf)
-        if not response.get("restart"):
-            return response
-    raise RuntimeError("the checker executable changed repeatedly")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--session-dir", type=Path, default=default_directory(),
                         help="private directory for the socket and disk snapshots")
-    cmds = parser.add_subparsers(dest="command", required=True, metavar="{verify,stop}")
+    cmds = parser.add_subparsers(dest="command", required=True, metavar="{verify,graph,stop}")
     verify = cmds.add_parser("verify", help="start or reuse a worker and verify a challenge")
     verify.add_argument("--full-refresh", action="store_true", help="check every declaration")
     verify.add_argument("--checkpoint-windows", type=int, help="keep this many leading windows")
     verify.add_argument("challenge", type=Path)
     verify.add_argument("solution", type=Path)
     verify.add_argument("plan", type=Path)
+    graph = cmds.add_parser("graph", help="check a compiled Lean module and its imports")
+    graph.add_argument("root", help="root module name")
+    graph.add_argument("--search-path", action="append", required=True, type=Path,
+                       help="module search directory, in lookup order (repeatable)")
+    graph.add_argument("--full-refresh", action="store_true", help="recheck the whole import graph")
     cmds.add_parser("stop", help="stop the worker and release its memory and snapshots")
     cmds.add_parser("_serve").add_argument("fd", type=int)
     args = parser.parse_args()
@@ -180,21 +235,31 @@ def main():
     if args.command == "stop":
         request(directory, {"stop": True})
         return 0
-    if args.checkpoint_windows is not None and args.checkpoint_windows < 0:
-        parser.error("--checkpoint-windows must be nonnegative")
-    check = {key: str(getattr(args, key).absolute()) for key in ("challenge", "solution", "plan")}
+    if args.command == "graph":
+        check = {"root": args.root, "searchPath": [str(p.absolute()) for p in args.search_path]}
+    else:
+        if args.checkpoint_windows is not None and args.checkpoint_windows < 0:
+            parser.error("--checkpoint-windows must be nonnegative")
+        check = {key: str(getattr(args, key).absolute()) for key in ("challenge", "solution", "plan")}
+        if args.checkpoint_windows is not None:
+            check["windows"] = args.checkpoint_windows
     check["mode"] = "full" if args.full_refresh else "auto"
-    if args.checkpoint_windows is not None:
-        check["windows"] = args.checkpoint_windows
-    reply = request(directory, {"build": build_id(), "check": check})
+    reply = request(directory, {"backend": args.command, "check": check})
     if not reply["ok"]:
         print(reply["message"], file=sys.stderr)
         return 1
+    if args.command == "graph":
+        print(f"accepted {reply['root']}")
+        for kind in ("checked", "reused"):
+            print(f"{kind} {len(reply[kind])} modules", *reply[kind])
+        return 0
     print(f"accepted {reply['count']} solution declarations and {reply['challengeCount']} challenge declarations")
     for name in reply["targets"]:
         print(f"justified {name}")
     print(f"reused {reply['reused']} solution declarations, checked {reply['count'] - reply['reused']}, "
           f"checkpoint at window {reply['anchorWindows']}", file=sys.stderr)
+    if reply.get("challengeReused"):
+        print("reused the exact challenge receipt", file=sys.stderr)
     return 0
 
 

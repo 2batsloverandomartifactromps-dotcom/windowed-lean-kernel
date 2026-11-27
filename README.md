@@ -1,10 +1,10 @@
-# Windowed GRH proof checker
+# Windowed Lean kernel checker
 
-This project checks Alpöge’s published Lean proof of RH and GRH for Dirichlet L-functions against the independent five-statement Mathlib challenge. It reads the 61.57 GB solution as a stream. Both passes use the same compressed download. The checker uses con-leche’s verified declaration rules. Andrew Sutherland publishes both inputs and their hashes. [con-leche source](https://github.com/leanprover/con-leche/tree/bc6676101c488e21ce71a317b33905534d497e14) · [Verification files](https://math.mit.edu/~drew/grh/)
+This project verifies Lean declaration exports and compiled module dependency graphs. It checked Alpöge’s published Lean proof of RH and GRH for Dirichlet L-functions against the independent five-statement Mathlib challenge. It reads the 61.57 GB solution as a stream. Both passes use the same compressed download. The checker uses con-leche’s verified declaration rules. Andrew Sutherland publishes both inputs and their hashes. [con-leche source](https://github.com/leanprover/con-leche/tree/bc6676101c488e21ce71a317b33905534d497e14) · [Verification files](https://math.mit.edu/~drew/grh/)
 
 ## Measured result
 
-The [kernel optimization benchmark](benchmarks/mathlib/optimization/README.md) measures the current checker against the previous executable. The [original whole-mathlib benchmark](benchmarks/mathlib/README.md) includes the peer comparison. The windowed checker verified the complete 6.33 GB library export under a hard 2 GiB limit with cold input files and zero swap.
+The [incremental and full-replay measurements](benchmarks/mathlib/incremental/README.md) cover whole mathlib and changes to a compiled dependency graph. The [earlier kernel optimization benchmark](benchmarks/mathlib/optimization/README.md) measures the current checker against the previous executable. The [original whole-mathlib benchmark](benchmarks/mathlib/README.md) includes the peer comparison. The windowed checker verified the complete 6.33 GB library export under a hard 2 GiB limit with cold input files and zero swap.
 
 On 25 November 2026 this machine accepted all 1,468,418 solution declarations and justified all five targets in the 51,692-declaration challenge. The checker peaked at **8.06 GiB RSS**. The entire run, including digest checks, planning, decompression, and theorem comparison, peaked at **9.04 GiB** under a 16 GiB cgroup limit with swap disabled. It took **34 minutes 15 seconds** from cached compressed inputs. [Local verification log](verification.log)
 
@@ -48,6 +48,21 @@ For an edited solution, regenerate the plan. By default the worker keeps one cer
 The worker keeps the certificate in its own process with one retained parser checkpoint where needed. Its two disk files hold exact input bytes and plan bytes in unlinked, read-only snapshots. The operating system releases them when the worker exits. An edited input can temporarily require space for both snapshots. The default per-project session directory is under `/var/tmp`. To choose a disk with more space, pass `--session-dir /path/to/private-dir` before `verify` or `stop`. The worker stops after 15 minutes idle. Set `WINDOW_CACHE_IDLE_SECONDS=0` before starting it to keep it alive until stopped. Stopping, rebuilding the executable, or restarting the machine causes the next request to start fresh. Concurrent clients share one worker and their requests run in sequence.
 
 `WindowKernel.Extension.acceptsAppend` proves that extending a certified prefix with a checked batch accepts their exact concatenation under the reference checker. `WindowByteCompare.modelCompare_sound` proves exact prefix equality, length, and the requested end-of-file conditions for the comparison loop that reads the snapshots, under the finite byte-stream model. Actual reads and unlinked file handles rely on the operating system. The model guarantee for the challenge is indexed by its actual bytes. [Kernel proofs](WindowKernel.lean) · [Streaming comparison proof](WindowByteCompare.lean) · [Incremental benchmark](benchmarks/mathlib/incremental/README.md)
+
+### Module dependency graphs
+
+For a Lean project with compiled modules, use the module graph command. Pass search directories in their lookup order, including the Lean library when the project imports it.
+
+```sh
+./window-cache graph MyProject.Main --search-path .lake/build/lib/lean --search-path "$(lean --print-prefix)/lib/lean"
+./window-cache graph MyProject.Main --search-path .lake/build/lib/lean --search-path "$(lean --print-prefix)/lib/lean" --full-refresh
+```
+
+The worker reads the current imports and checks every node in the reachable graph. A change to a module file or its resolution marks that module and its importers for fresh kernel checks. An unchanged sibling can reuse its earlier checks. Each proposed hit also requires exact equality of the current imported context and the module's own declarations, including the loaded theorem bodies. A directory comparison, a scheduler decision, or a saved status line cannot create the Lean certificate. The worker reports the names of the modules it checked and reused.
+
+The resident table admits up to 64 modules, with a bounded traversal charging for declarations, proof terms and scalar payloads. Evicting an entry causes a fresh check on its next use. A session keeps one worker at a time. Switching between `graph` and `verify` starts the corresponding worker and releases the previous one. Use a separate session directory if both caches should stay live.
+
+`WindowGraph.checkAllOfPath_models` proves that successful graph validation and the worker traversal on the current snapshot give each module a model and that the models agree on shared names. This applies even when the scheduler offers a stale memo or an incomplete ordering. This is the node-level reuse pattern used by dbt State, with the cache hit justified by equality of Lean kernel inputs. [Verified traversal](WindowGraph.lean) · [Runnable diamond](examples/module-diamond/README.md) · [dbt State](https://docs.getdbt.com/docs/deploy/dbt-state-about)
 
 ## What stays in memory
 
