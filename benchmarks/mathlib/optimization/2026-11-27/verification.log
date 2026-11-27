@@ -1,0 +1,12 @@
+all replay checks passed
+all 12 incremental differential scenarios passed
+module graph verified fresh checks, sibling reuse, and invalidation
+packed expression IDs match the reference map
+shared DAG, collision, domain instantiation and constant arity checks passed
+Checked 43229 declarations with no errors
+Checked 46222 declarations with no errors
+Checked 3107 declarations with no errors
+trust surface: 25 escapes in 7 allowlisted files (787 scanned); 0 outside the allowlist
+12 patched source files match both a pristine application at bc6676101c488e21ce71a317b33905534d497e14 and the upgraded checkout
+'ConLeche.Expr.instantiateRevRange_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+reverse instantiation agrees with the reference on range, re-entry, scope and colliding DAG cases

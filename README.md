@@ -4,7 +4,9 @@ This project verifies Lean declaration exports and compiled module dependency gr
 
 ## Measured result
 
-On the 6.33 GB mathlib export, a worker starting with an empty cache verified all 721,845 declarations in a median 175.7 seconds, down from 219.3 seconds. It read the solution once and used 9.6 MiB less peak process memory. The optimized checker retired 7.7% fewer instructions than the preceding build and verified the independent prime theorem under a hard 1,792 MiB limit with zero swap. The incremental benchmark also covers edits to a compiled dependency graph. [First-pass measurements](benchmarks/mathlib/first-pass/README.md) · [Incremental measurements](benchmarks/mathlib/incremental/README.md) · [Previous optimization](benchmarks/mathlib/optimization/README.md) · [Current upstream and fast checkers](benchmarks/mathlib/upstream/README.md) · [Earlier peer comparison](benchmarks/mathlib/peers/README.md)
+On a cold first verification of the 6.33 GB mathlib export, the optimized binary retired **13.9% fewer checker instructions** than the previous release. On four physical cores under a hard 1,792 MiB limit, median end-to-end time went from **122.3 to 109.9 seconds** and the new checker used **1.66 GiB** peak process RSS. Two 16-worker runs completed in **60.7 and 60.6 seconds** under the same cap. Every Windowed mathlib run checked all 721,845 declarations and justified the independently exported prime theorem with zero swap. [Current kernel, memory limits, and peer benchmarks](benchmarks/mathlib/optimization/2026-11-27/README.md)
+
+In the earlier resident-worker benchmark, a worker starting with an empty cache verified all 721,845 declarations in a median 175.7 seconds, down from 219.3 seconds. It read the solution once and used 9.6 MiB less peak process memory. The incremental benchmark also covers edits to a compiled dependency graph. [First-pass measurements](benchmarks/mathlib/first-pass/README.md) · [Incremental measurements](benchmarks/mathlib/incremental/README.md) · [Previous optimization](benchmarks/mathlib/optimization/README.md) · [Current upstream and fast checkers](benchmarks/mathlib/upstream/README.md) · [Earlier peer comparison](benchmarks/mathlib/peers/README.md)
 
 On 25 November 2026 this machine accepted all 1,468,418 solution declarations and justified all five targets in the 51,692-declaration challenge. The checker peaked at **8.06 GiB RSS**. The entire run, including digest checks, planning, decompression, and theorem comparison, peaked at **9.04 GiB** under a 16 GiB cgroup limit with swap disabled. It took **34 minutes 15 seconds** from cached compressed inputs. [Local verification log](verification.log)
 
@@ -21,6 +23,15 @@ make
 make test
 ./replay-grh.sh "$HOME/.cache/window-kernel/grh"
 ```
+
+On x86-64 Linux, `make optimized` also builds a profile-guided executable. It trains on the standard-library module `Init.Data.List.Lemmas`. Training requires `leanexport`, a host Clang with the compiler-rt profiling runtime, and the matching `llvm-profdata`. This checkout has Clang and llvm-profdata 21.1.8 under `.lake/profile-llvm`, so `make optimized` can train locally. Lean’s pinned Clang 23.1.1 compiled and linked the executable used for verification.
+
+```sh
+PROFILE_CLANG=clang-21 LLVM_PROFDATA=llvm-profdata-21 make optimized
+./window-check --print-path
+```
+
+`./window-check`, `./window-cache verify`, and the GRH replay select the optimized binary for the matching Lake build. After rebuilding the checker, they select the new portable executable until the next `make optimized`. Lake’s original executable remains available at `.lake/build/bin/window-check`. The training run provides branch counts to the compiler. Every new proof still goes through the verified checks.
 
 The script checks the compressed and uncompressed SHA-256 digests of both files. It caches the two downloads and removes its temporary challenge, last-use plan, and scratch files after the run. Allow about 10 GB of free disk for downloads and working files, plus space for the Lean toolchain and build. To reproduce the whole-job memory limit on a systemd host with a user manager and cgroup v2, run the built project with
 

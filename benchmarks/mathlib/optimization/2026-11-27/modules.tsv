@@ -1,0 +1,5 @@
+trial	wall_s	user_s	system_s	peak_rss_KiB	cgroup_peak_B	checked	reused
+old-a	0.99	1.30	0.12	164476	160333824	54	0
+new-a	0.89	1.22	0.11	157312	152895488	54	0
+new-b	0.93	1.27	0.11	170884	170319872	54	0
+old-b	0.94	1.31	0.11	161340	150831104	54	0

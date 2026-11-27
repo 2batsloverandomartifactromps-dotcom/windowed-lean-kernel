@@ -1,0 +1,7 @@
+run	wall_s	user_s	system_s	peak_rss_KiB
+default-a	12.98	41.05	0.33	468140
+purge-now	14.34	38.41	3.13	462756
+purge-no-thp	14.23	40.56	3.38	476092
+no-thp	13.05	37.95	0.74	478400
+default-b	14.21	43.13	0.63	472240
+collect-faster	12.87	37.40	0.31	475320

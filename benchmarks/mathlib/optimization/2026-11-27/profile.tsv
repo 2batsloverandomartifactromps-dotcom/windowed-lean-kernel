@@ -1,0 +1,30 @@
+kind	label	samples	sampled_period	percent
+group	Reference counting and object release	2650	71337791224	31.09
+group	Expression traversal and structural equality	2180	58012529063	25.28
+group	Kernel checking and reduction	1173	31864514997	13.89
+group	Allocation and allocator free	1102	28837706489	12.57
+group	Other or unresolved	655	10540755153	4.59
+group	Expression and level memo tables	304	7983874595	3.48
+group	Input scanning, decoding and replay	178	5082417686	2.21
+group	Frozen environment and declaration maps	191	5009319086	2.18
+group	Kernel memo tables	165	4303457773	1.88
+group	Runtime object marking	94	2508991359	1.09
+group	Other hash maps	59	1539936712	0.67
+group	Name comparison and hashing	52	1356142226	0.59
+group	Expression and level construction	40	1050168718	0.46
+group	Memory and string primitives	5	51055370	0.02
+symbol	lean_dec_ref_cold	1710	46001376905	20.05
+symbol	lp_con_x2dleche_ConLeche_Expr_instantiateRevXP___redArg	717	18792275152	8.19
+symbol	lean_free_object	621	16747221355	7.30
+symbol	lean_alloc_small_object_core	567	14730401179	6.42
+symbol	lp_con_x2dleche_ConLeche_Expr_instLevelParamsXP___redArg	464	12399291347	5.40
+symbol	mi_free	389	10506821590	4.58
+symbol	lp_con_x2dleche_ConLeche_Expr_beqGoX	369	9623468960	4.19
+symbol	lean::lean_del_core_other(lean_object*, unsigned char, lean_object*)	287	7757399704	3.38
+symbol	lp_con_x2dleche_ConLeche_Cached_inferBodyI	203	5904731836	2.57
+symbol	lp_con_x2dleche_ConLeche_Cached_constsResolveFXP	194	5871129517	2.56
+symbol	lp_con_x2dleche_Std_DHashMap_Internal_Raw_u2080_insert___at___00ConLeche_Expr_liftLooseBVarsXP_spec__0___redArg	213	5638303998	2.46
+symbol	lp_con_x2dleche_ConLeche_Cached_whnfLoopI	207	5449030322	2.37
+symbol	lp_con_x2dleche_ConLeche_Cached_whnfCoreLoopI	184	5176729160	2.26
+symbol	lp_con_x2dleche_ConLeche_Expr_allLevelParamsDefinedXP___redArg	198	5066793871	2.21
+symbol	lp_con_x2dleche_ConLeche_FEnv_find_x3f	172	4495129157	1.96
