@@ -14,7 +14,12 @@ flat=(WindowKernel.extend WindowKernel.checkPreparedIO WindowKernel.checkPrepare
        WindowKernel.accepted WindowKernel.challenge_model verifyBytes verifyResidentBytes
        ConLeche.Expr.instLevelParams_spec WindowKernel.scanCanonicalApp_eq WindowKernel.consume_recentApp
        WindowByteCompare.modelCompare_sound CachedReceipt.reuse CachedReceipt.reuse_some_iff
-       WindowKernel.SymbolCheckpoint.restore_capture WindowKernel.SymbolCheckpoint.restore_insert)
+       WindowKernel.SymbolCheckpoint.restore_capture WindowKernel.SymbolCheckpoint.restore_insert
+       WindowKernel.scanLineFwd_extend WindowKernel.scanLineFwd_prepend WindowKernel.firstEnd_spec
+       ConLeche.Expr.beqMemo_iff ConLeche.FBase.find_eq_fused ConLeche.FBase.findTable_eq_fused
+       ConLeche.FEnv.contains_eq ConLeche.Cached.recordJob_eq_noInstall
+       ConLeche.Expr.instantiateRevRange_spec ConLeche.Expr.allLevelParamsDefinedC_spec
+       ConLeche.Cached.constsResolveFC_spec)
 graph=(WindowGraph.checkModuleG_accept WindowGraph.checkAllG_covers WindowGraph.checkAllOfPath_models)
 audit() {
 local module=$1

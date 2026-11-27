@@ -2,14 +2,21 @@
 """Apply the verified source patch to the exact dependency in Lake's manifest."""
 import fcntl
 import json
+import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
+import tempfile
 
 ROOT = Path(__file__).resolve().parent
 LAKE = ROOT / ".lake"
 DEP = LAKE / "packages/con-leche"
 PATCH = ROOT / "patches/con-leche.patch"
+# Exact contents installed by the previous release on this dependency revision.
+PREVIOUS_BLOBS = {
+    "ConLeche/Cached/ExprOpsC.lean": {"c8e59c70bc06d7dfe6bdbddddeededed3f4ed1ff"},
+}
 
 
 def git(*args, **kwargs):
@@ -37,13 +44,31 @@ def main():
         pending = []
         for old, new, name in blobs:
             actual = git("hash-object", "--", name, capture_output=True).stdout.strip()
-            if actual == old:
-                pending.append(f"--include={name}")
-            elif actual != new:
+            if actual == new:
+                continue
+            if actual != old and actual not in PREVIOUS_BLOBS.get(name, ()):
                 raise SystemExit(f"local edits to {DEP / name} need review before applying the patch")
+            pending.append((name, actual, new))
         if pending:
-            git("apply", "--check", *pending, PATCH)
-            git("apply", *pending, PATCH)
+            # Build from the pin in a private index. Validate every replacement before
+            # touching the checkout. Interrupted installs resume file by file.
+            with tempfile.TemporaryDirectory(dir=LAKE) as tmp:
+                stage = Path(tmp)
+                env = dict(os.environ, GIT_INDEX_FILE=str(stage / "index"))
+                git("read-tree", pin, env=env)
+                git("apply", "--cached", PATCH, env=env)
+                for name, actual, new in pending:
+                    if git("rev-parse", f":{name}", env=env, capture_output=True).stdout.strip() != new:
+                        raise SystemExit(f"kernel patch produced unexpected contents for {name}")
+                    dest = stage / name
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    with dest.open("wb") as out:
+                        git("cat-file", "blob", new, stdout=out)
+                    shutil.copymode(DEP / name, dest)
+                    if git("hash-object", "--", name, capture_output=True).stdout.strip() != actual:
+                        raise SystemExit(f"{DEP / name} changed while preparing the kernel")
+                for name, _, _ in pending:
+                    (stage / name).replace(DEP / name)
 
 
 if __name__ == "__main__":
