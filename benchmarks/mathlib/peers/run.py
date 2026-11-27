@@ -25,9 +25,9 @@ def digest(path):
 
 
 def run_trial(kernel, binaries, proof, challenge_bytes, out, mode, cores, window_checker=None, window_workers=4,
-              challenge_count=0, window_planner=None):
+              challenge_count=0, window_planner=None, cold_limit="2G"):
     out.mkdir()
-    cap = "2G" if mode == "cold" else "20G"
+    cap = cold_limit if mode == "cold" else "20G"
     if mode == "cold":
         resident, total = evict_and_count(proof)
         (out / "residency.log").write_text(f"{resident}/{total} pages resident\n")

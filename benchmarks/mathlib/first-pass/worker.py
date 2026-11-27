@@ -48,10 +48,23 @@ def main():
         env = dict(os.environ, LEAN_NUM_THREADS="4", TMPDIR=scratch)
         for key in ("WINDOW_GRAPH_CACHE_WORDS", "WINDOW_GRAPH_SNAPSHOT_BYTES"):
             env.pop(key, None)
-        process = subprocess.run(["/usr/bin/time", "-f", "%e %U %S %M %x", "-o", out / "time",
-                                  args.checker.resolve(), "--worker"], input=json.dumps(request) + "\n",
-                                 stdout=subprocess.PIPE, stderr=log, text=True, env=env, check=True)
-    reply = json.loads(process.stdout)
+        command = ["/usr/bin/time", "-f", "%e %U %S %M %x", "-o", out / "time",
+                   args.checker.resolve(), "--worker"]
+        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=log, text=True, env=env) as timed:
+            try:
+                timed.stdin.write(json.dumps(request) + "\n")
+                timed.stdin.flush()
+                reply = json.loads(timed.stdout.readline())
+                # The worker is waiting for another request. Its process I/O counters
+                # include bytes served from file cache as well as physical disk I/O.
+                proc = Path("/proc")
+                child, = (proc / f"{timed.pid}/task/{timed.pid}/children").read_text().split()
+                (out / "proc-io.txt").write_text((proc / child / "io").read_text())
+            finally:
+                timed.stdin.close()
+            if timed.wait():
+                raise RuntimeError(f"native worker failed; see {out / 'stderr'}")
     (out / "reply.json").write_text(json.dumps(reply, indent=2) + "\n")
     if not reply.get("ok") or reply["reused"]:
         raise RuntimeError(f"expected a successful first check: {reply}")
