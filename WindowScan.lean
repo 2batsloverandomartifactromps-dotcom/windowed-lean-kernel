@@ -386,27 +386,66 @@ private theorem blockByte_eq (b : ByteArray) (p : USize) (offset k : Nat) {n : N
     blockByte b p offset k h hn hk = byteAt b (p + offset.toUSize + k.toUSize) :=
   get_eq_byteAt (blockIndex h hn hk)
 
+/-- Combine four byte comparisons into one little-endian word comparison. -/
+@[inline] private def fourBytes (a b c d : UInt8) : UInt32 :=
+  a.toUInt32 + 256 * b.toUInt32 + 65536 * c.toUInt32 + 16777216 * d.toUInt32
+
+private theorem fourBytes_nat (a b c d : UInt8) :
+    (fourBytes a b c d).toNat = a.toNat + 256*b.toNat + 65536*c.toNat + 16777216*d.toNat := by
+  have ha := a.toNat_lt
+  have hb := b.toNat_lt
+  have hc := c.toNat_lt
+  have hd := d.toNat_lt
+  simp only [fourBytes, UInt32.toNat_add, UInt32.toNat_mul, UInt8.toNat_toUInt32,
+    UInt32.toNat_ofNat, Nat.reducePow, Nat.reduceMod]
+  omega
+
+private theorem fourBytes_eq {a b c d e f g h : UInt8} :
+    fourBytes a b c d = fourBytes e f g h ↔ a = e ∧ b = f ∧ c = g ∧ d = h := by
+  constructor
+  · intro hw
+    have eq := UInt32.toNat_inj.mpr hw
+    rw [fourBytes_nat, fourBytes_nat] at eq
+    have ha := a.toNat_lt
+    have hb := b.toNat_lt
+    have hc := c.toNat_lt
+    have hd := d.toNat_lt
+    have he := e.toNat_lt
+    have hf := f.toNat_lt
+    have hg := g.toNat_lt
+    have hh := h.toNat_lt
+    have ed : d.toNat = h.toNat := by omega
+    have ec : c.toNat = g.toNat := by omega
+    have eb : b.toNat = f.toNat := by omega
+    exact ⟨UInt8.toNat_inj.mp (by omega), UInt8.toNat_inj.mp eb,
+      UInt8.toNat_inj.mp ec, UInt8.toNat_inj.mp ed⟩
+  · rintro ⟨rfl, rfl, rfl, rfl⟩
+    rfl
+
+@[inline] private def blockWord (b : @& ByteArray) (p : USize) (offset : Nat) {n : Nat}
+    (h : room b p n.toUSize = true) (hn : n < 4294967296 := by decide)
+    (hk : offset + 3 ≤ n := by decide) : UInt32 :=
+  fourBytes (blockByte b p offset 0 h hn (by omega)) (blockByte b p offset 1 h hn (by omega))
+    (blockByte b p offset 2 h hn (by omega)) (blockByte b p offset 3 h hn hk)
+
 @[inline] private def appStart (b : @& ByteArray) (p : USize) (h : room b p 14 = true) : Bool :=
   -- {"app":{"arg":
-  blockByte b p 1 1 h == 97 &&
+  blockWord b p 1 h == fourBytes 34 97 112 112 &&
   blockByte b p 0 0 h == 123 &&
-    (blockByte b p 1 0 h == 34 && blockByte b p 1 2 h == 112 &&
-     blockByte b p 1 3 h == 112 && blockByte b p 1 4 h == 34 && blockByte b p 1 5 h == 58) &&
+  blockByte b p 1 4 h == 34 && blockByte b p 1 5 h == 58 &&
   blockByte b p 7 0 h == 123 &&
-    (blockByte b p 8 0 h == 34 && blockByte b p 8 1 h == 97 && blockByte b p 8 2 h == 114 &&
-     blockByte b p 8 3 h == 103 && blockByte b p 8 4 h == 34 && blockByte b p 8 5 h == 58)
+    (blockWord b p 8 h == fourBytes 34 97 114 103 &&
+     blockByte b p 8 4 h == 34 && blockByte b p 8 5 h == 58)
 
 @[inline] private def appFn (b : @& ByteArray) (p : USize) (h : room b p 6 = true) : Bool :=
   -- ,"fn":
   blockByte b p 0 0 h == 44 &&
-    (blockByte b p 1 0 h == 34 && blockByte b p 1 1 h == 102 && blockByte b p 1 2 h == 110 &&
-     blockByte b p 1 3 h == 34 && blockByte b p 1 4 h == 58)
+    (blockWord b p 1 h == fourBytes 34 102 110 34 && blockByte b p 1 4 h == 58)
 
 @[inline] private def appId (b : @& ByteArray) (p : USize) (h : room b p 7 = true) : Bool :=
   -- },"ie":
   (blockByte b p 0 0 h == 125 && blockByte b p 0 1 h == 44) &&
-    (blockByte b p 2 0 h == 34 && blockByte b p 2 1 h == 105 && blockByte b p 2 2 h == 101 &&
-     blockByte b p 2 3 h == 34 && blockByte b p 2 4 h == 58)
+    (blockWord b p 2 h == fourBytes 34 105 101 34 && blockByte b p 2 4 h == 58)
 
 private theorem appStart_sound {b : ByteArray} {p e : USize}
     (hroom : room b p 14 = true) (hbytes : appStart b p hroom = true)
@@ -414,11 +453,11 @@ private theorem appStart_sound {b : ByteArray} {p e : USize}
     byteAt b p = 123 ∧ byteAt b (p + 7) = 123 ∧
       ExactKey b (p + 1) (p + 1 + 4) (p + 7) .kApp ∧
       ExactKey b (p + 8) (p + 8 + 4) (p + 14) .kArg := by
-  simp only [appStart, blockByte_eq, Nat.toUSize, usize_literal,
+  simp only [appStart, blockWord, fourBytes_eq, blockByte_eq, Nat.toUSize, usize_literal,
     USize.add_zero, Bool.and_eq_true, beq_iff_eq] at hbytes
-  obtain ⟨⟨⟨⟨h1, h0⟩, hApp⟩, h7⟩, hArg⟩ := hbytes
-  obtain ⟨⟨⟨⟨hq, h2⟩, h3⟩, hq'⟩, hc⟩ := hApp
-  obtain ⟨⟨⟨⟨⟨hq2, h1'⟩, h2'⟩, h3'⟩, hq2'⟩, hc2⟩ := hArg
+  obtain ⟨⟨⟨⟨⟨hApp, h0⟩, hq'⟩, hc⟩, h7⟩, hArg⟩ := hbytes
+  obtain ⟨hq, h1, h2, h3⟩ := hApp
+  obtain ⟨⟨⟨hq2, h1', h2', h3'⟩, hq2'⟩, hc2⟩ := hArg
   have hr := room_nat hroom
   rw [usize_literal_nat 14 (by decide)] at hr
   refine ⟨h0, h7, ?_, ?_⟩
@@ -445,10 +484,10 @@ private theorem appFn_sound {b : ByteArray} {p e : USize}
     (hroom : room b p 6 = true) (hbytes : appFn b p hroom = true)
     (ha : p + 6 < e) (he : numEnd b (p + 6) = e) :
     byteAt b p = 44 ∧ ExactKey b (p + 1) (p + 1 + 3) (p + 6) .kFn := by
-  simp only [appFn, blockByte_eq, Nat.toUSize, usize_literal,
+  simp only [appFn, blockWord, fourBytes_eq, blockByte_eq, Nat.toUSize, usize_literal,
     USize.add_zero, Bool.and_eq_true, beq_iff_eq] at hbytes
   obtain ⟨hc, hFn⟩ := hbytes
-  obtain ⟨⟨⟨⟨hq, h1⟩, h2⟩, hq'⟩, hcolon⟩ := hFn
+  obtain ⟨⟨hq, h1, h2, hq'⟩, hcolon⟩ := hFn
   have hr := room_nat hroom
   rw [usize_literal_nat 6 (by decide)] at hr
   have hw := number_notWs he ha
@@ -466,10 +505,10 @@ private theorem appId_sound {b : ByteArray} {p e : USize}
     (ha : p + 7 < e) (he : numEnd b (p + 7) = e) :
     byteAt b p = 125 ∧ byteAt b (p + 1) = 44 ∧
       ExactKey b (p + 2) (p + 2 + 3) (p + 7) .kIe := by
-  simp only [appId, blockByte_eq, Nat.toUSize, usize_literal,
+  simp only [appId, blockWord, fourBytes_eq, blockByte_eq, Nat.toUSize, usize_literal,
     USize.add_zero, Bool.and_eq_true, beq_iff_eq] at hbytes
   obtain ⟨⟨hclose, hc⟩, hId⟩ := hbytes
-  obtain ⟨⟨⟨⟨hq, h1⟩, h2⟩, hq'⟩, hcolon⟩ := hId
+  obtain ⟨⟨hq, h1, h2, hq'⟩, hcolon⟩ := hId
   have hr := room_nat hroom
   rw [usize_literal_nat 7 (by decide)] at hr
   have hw := number_notWs he ha
@@ -525,7 +564,7 @@ inductive CanonicalApp (b : ByteArray) (start : USize) where
   | found (id fn arg : Nat) (next : USize)
       (sound : scanLineFwd b start = .ok (.expr id (.app fn arg)) next)
 
-def scanCanonicalApp (b : @& ByteArray) (p : USize) : CanonicalApp b p := Id.run do
+@[inline] def scanCanonicalApp (b : @& ByteArray) (p : USize) : CanonicalApp b p := Id.run do
   if rs : room b p 14 = true then
     if hs : appStart b p rs = true then
       let .found arg a ha hea hva := scanNumber b (p + 14) | return .fallback
