@@ -1,4 +1,4 @@
-.PHONY: all prepare check test
+.PHONY: all prepare check test optimized
 
 all: retention check
 
@@ -10,6 +10,9 @@ prepare:
 
 check: prepare
 	lake build window-check window-graph
+
+optimized: all
+	python3 -B native_checker.py --build-profile
 
 test: all
 	python3 -B test_replay.py

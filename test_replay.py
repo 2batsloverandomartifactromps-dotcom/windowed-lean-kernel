@@ -5,8 +5,10 @@ import struct
 import subprocess
 from tempfile import TemporaryDirectory
 
+from native_checker import build_stamp, selected_checker
+
 ROOT = Path(__file__).resolve().parent
-CHECKER = ROOT / ".lake/build/bin/window-check"
+CHECKER = selected_checker()
 PLANNER = ROOT / "retention"
 
 
@@ -17,6 +19,20 @@ def write(path, rows):
 def binder(kind, index, domain, body):
     return {"ie": index, kind: {"name": 0, "type": domain, "body": body,
                                  "binderInfo": "default"}}
+
+
+def test_native_selection(binaries):
+    binaries.mkdir()
+    base, tuned, stamp = (binaries / n for n in ("window-check", "window-check-pgo", "window-check-pgo.source"))
+    base.write_bytes(b"a")
+    tuned.write_bytes(b"b")
+    assert selected_checker(binaries) == base
+    stamp.write_text(build_stamp(base))
+    assert selected_checker(binaries) == tuned
+    replacement = binaries / "replacement"
+    replacement.write_bytes(b"c")
+    replacement.replace(base)
+    assert selected_checker(binaries) == base
 
 
 def test_planner_io(plan):
@@ -76,6 +92,7 @@ def main():
     claim = prefix + [{"axiom": {"name": 1, "type": 4, "levelParams": [], "isUnsafe": False}}]
     with TemporaryDirectory() as tmp:
         data = Path(tmp)
+        test_native_selection(data / "binaries")
         test_planner_io(data / "plan-io")
         test_planner_application(data / "plan-app")
         challenge, solution, plan = (data / n for n in ("challenge", "solution", "plan"))

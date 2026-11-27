@@ -45,4 +45,4 @@ ulimit -s 262144
 export LEAN_STACK_SIZE_KB=262144
 export LEAN_NUM_THREADS=16
 zstd -dc --long=30 solution.ndjson.zst | /usr/bin/time -f 'Checker elapsed %E, peak RSS %M KiB' \
-    "$project/.lake/build/bin/window-check" "$scratch/challenge.ndjson" /dev/stdin "$scratch/plan"
+    "$project/window-check" "$scratch/challenge.ndjson" /dev/stdin "$scratch/plan"

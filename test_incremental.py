@@ -12,8 +12,10 @@ import sys
 from tempfile import TemporaryDirectory, TemporaryFile
 import time
 
+from native_checker import selected_checker
+
 ROOT = Path(__file__).resolve().parent
-CHECKER = Path(os.environ.get("WINDOW_TEST_CHECKER", ROOT / ".lake/build/bin/window-check"))
+CHECKER = Path(os.environ.get("WINDOW_TEST_CHECKER", selected_checker()))
 PLANNER = ROOT / "retention"
 HEADER = {"meta": {"format": {"version": "3.1.0"}}}
 NAMES = ["prefixIdentity", "tailIdentity", "editedIdentity", "appendedIdentity"]
