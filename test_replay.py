@@ -45,6 +45,25 @@ def test_planner_io(plan):
     assert b"line 2: unterminated string" in broken.stderr, broken.stderr
 
 
+def test_planner_application(plan):
+    # The planner extracts indices as hints. Leading zeroes exercise the
+    # eight-digit path without creating millions of preceding expressions.
+    rows = [b'{"bvar":0,"ie":0}\n',
+            b'{"app":{"arg":00000000,"fn":00000000},"ie":00000001}\n',
+            b'{"app":{"arg":000000001,"fn":00000000},"ie":00000002}\n']
+    subprocess.run([PLANNER, plan, "1"], input=b"".join(rows), check=True,
+                   stdout=subprocess.DEVNULL)
+    assert (plan / "sizes").read_text() == "".join(f"{len(row)}\n" for row in rows)
+    for w, words in enumerate([(0, 0), (0, 1), (2, 0, 1)]):
+        assert (plan / f"{w}.plan").read_bytes() == struct.pack(f"<{len(words)}I", *words)
+
+    overflow = rows[1].replace(b'"arg":00000000', b'"arg":4294967296')
+    broken = subprocess.run([PLANNER, plan, "1"], input=rows[0] + overflow,
+                            capture_output=True)
+    assert broken.returncode == 1
+    assert b"line 2: unrepresentable index" in broken.stderr, broken.stderr
+
+
 def main():
     prefix = [
         {"meta": {"format": {"version": "3.1.0"}}},
@@ -58,6 +77,7 @@ def main():
     with TemporaryDirectory() as tmp:
         data = Path(tmp)
         test_planner_io(data / "plan-io")
+        test_planner_application(data / "plan-app")
         challenge, solution, plan = (data / n for n in ("challenge", "solution", "plan"))
 
         def setup(rows):

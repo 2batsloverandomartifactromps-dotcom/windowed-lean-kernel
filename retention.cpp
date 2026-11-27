@@ -1,6 +1,7 @@
 // Plan expression-table eviction at fixed line boundaries in a lean4export 3.1 file.
 // The checker treats this plan as a hint. Missing entries fail lookup.
 #include <array>
+#include <bit>
 #include <cerrno>
 #include <charconv>
 #include <cstdint>
@@ -27,6 +28,42 @@ constexpr Id cache_size = 1u << 18;
 struct Use { Id id; Id window; };
 struct CloseFile { void operator()(FILE* f) const { std::fclose(f); } };
 using File = std::unique_ptr<FILE, CloseFile>;
+
+// Most expression IDs in large exports have eight digits. Decode the eight
+// validated ASCII digits in parallel, leaving all other forms to from_chars.
+static std::from_chars_result parse_index(const char* p, const char* end, Id& index) {
+    if constexpr (std::endian::native == std::endian::little) {
+        if (end - p >= 9 && (static_cast<unsigned char>(p[8]) - unsigned('0')) > 9) {
+            std::uint64_t word;
+            std::memcpy(&word, p, sizeof(word));
+            constexpr std::uint64_t high = 0xf0f0f0f0f0f0f0f0;
+            constexpr std::uint64_t ascii = 0x3030303030303030;
+            if ((word & high) == ascii && ((word + 0x0606060606060606) & high) == ascii) {
+                // With the ASCII high nibbles removed, combine adjacent digits,
+                // then pairs, then groups of four with no carries across lanes.
+                word -= ascii;
+                word = (word * 10 + (word >> 8)) & 0x00ff00ff00ff00ff;
+                word = (word * 100 + (word >> 16)) & 0x0000ffff0000ffff;
+                index = static_cast<Id>(word * 10000 + (word >> 32));
+                return {p + 8, {}};
+            }
+        }
+    }
+    return std::from_chars(p, end, index);
+}
+
+// Recognize exactly one canonical row, including its terminating newline.
+static const char* read_application(const char* p, const char* end, Id& arg, Id& fn, Id& id) {
+    constexpr std::string_view app = "{\"app\":{\"arg\":";
+    if (!std::string_view(p, end).starts_with(app)) return nullptr;
+    auto a = parse_index(p + app.size(), end, arg);
+    if (a.ec != std::errc{} || !std::string_view(a.ptr, end).starts_with(",\"fn\":")) return nullptr;
+    auto f = parse_index(a.ptr + 6, end, fn);
+    if (f.ec != std::errc{} || !std::string_view(f.ptr, end).starts_with("},\"ie\":")) return nullptr;
+    auto i = parse_index(f.ptr + 7, end, id);
+    if (i.ec != std::errc{} || end - i.ptr < 2 || i.ptr[0] != '}' || i.ptr[1] != '\n') return nullptr;
+    return i.ptr + 2;
+}
 
 struct Lifetimes {
     Id rows_per_window = 1u << 20;
@@ -70,7 +107,7 @@ struct Lifetimes {
         scratch_bytes += sizeof(hit);
     }
 
-    void line(std::string_view s, size_t bytes) {
+    void count_row(std::size_t bytes) {
         if (rows == next_boundary) {
             next_boundary += rows_per_window;
             ++window;
@@ -79,22 +116,10 @@ struct Lifetimes {
         }
         sizes.back() += bytes;
         ++rows;
-        // The common form is about 93% of the solution. Require the entire row.
-        constexpr std::string_view app = "{\"app\":{\"arg\":";
-        if (s.starts_with(app)) {
-            auto p = s.data() + app.size(), end = s.data() + s.size();
-            Id arg, fn, id;
-            auto a = std::from_chars(p, end, arg);
-            if (a.ec == std::errc{} && std::string_view(a.ptr, end).starts_with(",\"fn\":")) {
-                auto f = std::from_chars(a.ptr + 6, end, fn);
-                if (f.ec == std::errc{} && std::string_view(f.ptr, end).starts_with("},\"ie\":")) {
-                    auto i = std::from_chars(f.ptr + 7, end, id);
-                    if (i.ec == std::errc{} && std::string_view(i.ptr, end) == "}") {
-                        use(arg); use(fn); bind(id); return;
-                    }
-                }
-            }
-        }
+    }
+
+    void line(std::string_view s, size_t bytes) {
+        count_row(bytes);
         // Walk quoted tokens to avoid interpreting keys inside a string literal.
         // The actual Lean parser independently validates every row.
         const char *p = s.data(), *end = p + s.size();
@@ -215,6 +240,18 @@ static void read_rows(Lifetimes& life, std::uint64_t& seen_rows) {
         const char* p = block.data();
         const char* end = p + n;
         while (p < end) {
+            if (spanning.empty()) {
+                Id arg, fn, id;
+                if (const auto* next = read_application(p, end, arg, fn, id)) {
+                    ++seen_rows;
+                    life.count_row(next - p);
+                    life.use(arg);
+                    life.use(fn);
+                    life.bind(id);
+                    p = next;
+                    continue;
+                }
+            }
             const auto* newline = static_cast<const char*>(std::memchr(p, '\n', end - p));
             if (!newline) {
                 spanning.append(p, end - p);
