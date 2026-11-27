@@ -162,8 +162,10 @@ private def checkSolution (h : IO.FS.Handle) (readPlan : Nat → IO ByteArray) (
   let ⟨skip, initialCert, parser⟩ := resume.getD ⟨0, WindowKernel.empty, none⟩
   if let some anchor := keep then
     unless skip ≤ anchor && anchor ≤ total do throw (IO.userError "invalid anchor window count")
-  -- Keep the parser only when at most one window overlaps it on the way to EOF.
-  let keepParser := keep.any fun anchor => anchor > 0 && total ≤ anchor + 1
+  -- The usual anchor overlaps one suffix window. An explicitly earlier, large
+  -- checkpoint also needs its parser because reconstructing it exceeds the replay budget.
+  let keepParser := keep.any fun anchor =>
+    anchor > 0 && (total ≤ anchor + 1 || !WindowInputs.canReparse sizes anchor)
   let startAt := if parser.isSome then skip else 0
   let mut kept :=
     if keep == some startAt then

@@ -33,7 +33,9 @@ structure Previous where
   parserReady : Bool
 
 private abbrev block := WindowByteCompare.block
-private abbrev maxReplayBytes := 128 * block
+/-- Limit reparsing alongside a live certificate when the parser cannot continue. -/
+def canReparse (sizes : List Nat) (anchor : Nat) : Bool :=
+  (sizes.take anchor).sum ≤ 128 * block
 
 private def planPath (plan : FilePath) (i : Nat) : FilePath := plan / s!"{i}.plan"
 
@@ -124,7 +126,7 @@ def select (previous : Option Previous) (solution plan : FilePath)
       return .hit
   let next ← snapshot solution plan sizes
   if let some ⟨old, anchor, parserReady⟩ := previous then
-    let replay := (sizes.take anchor).sum ≤ maxReplayBytes
+    let replay := canReparse sizes anchor
     if !refresh && anchor > 0 && anchor ≤ nextAnchor && (parserReady || replay) &&
         (← prefixMatches old next anchor) then
       if parserReady && (← anchorPlanMatches old next anchor) then return .resume next true
