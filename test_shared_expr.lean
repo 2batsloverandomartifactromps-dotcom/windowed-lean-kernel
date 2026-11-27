@@ -29,6 +29,45 @@ private def testRevDomain : IO Unit := do
       throw (IO.userError "domain instantiation failed")
     unless actual == expected do throw (IO.userError "incorrect instantiated domain")
 
+private def testUniverseSubstitution : IO Unit := do
+  let u := Name.str .anonymous "u"
+  let v := Name.str .anonymous "v"
+  let constant := Name.str .anonymous "universeFixture"
+  let replacement := Level.succ .zero
+  let shortArgs := Expr.const constant [.param u]
+  let twoArgs := Expr.const constant [.param v, replacement]
+  let manyArgs := Expr.const constant [.zero, .param u, .max (.param v) replacement]
+  let shallow := Expr.fvar 0 (.app shortArgs manyArgs)
+  for (e, names, levels) in
+      [(shortArgs, [u], [replacement]), (shortArgs, [v, u], [replacement]),
+       (twoArgs, [u, v], [.zero, replacement]), (manyArgs, [u, v], [replacement]),
+       (shallow, [u, v], [replacement, .zero]), (shallow, [u, v], [.param u, .param v])] do
+    unless e.instLevelParams names levels == e.instantiateLevelParams names levels do
+      throw (IO.userError "universe substitution changed on a shallow term")
+  let shared := (List.range 800).foldl (fun e _ => Expr.app e e) shortArgs
+  let expected := (List.range 800).foldl (fun e _ => Expr.app e e) (.const constant [replacement])
+  unless shared.instLevelParams [u] [replacement] == expected do
+    throw (IO.userError "universe substitution changed on a deep shared term")
+
+private def testMemoHeight : IO Unit := do
+  let u := Name.str .anonymous "heightFixture"
+  let leaf := Expr.bvar 32768
+  let ty := Expr.sort (.param u)
+  let one := Expr.app leaf ty
+  let two := Expr.letE ty ty one
+  let three := Expr.lam one two
+  let capped := Expr.proj u 0 (.app one three)
+  let fv := Expr.fvar (2^64) two
+  for (e, h) in [(leaf, 0), (ty, 0), (one, 1), (two, 2), (three, 3), (capped, 3), (fv, 3)] do
+    unless e.memoHeight == h && e.hasCompoundChild == (h ≥ 2) &&
+        e.beqHasCompoundChild == (h ≥ 2) && e.hasDeepChild == (h ≥ 3) do
+      throw (IO.userError s!"incorrect memo height for bucket {h}")
+  unless capped.hasLP && capped.bvarB == 32769 && fv.fvarB == 2^64 + 1 do
+    throw (IO.userError "packed height interfered with a different field")
+  let collision := Expr.bvar (32768 + 2^64)
+  unless leaf.data == collision.data && !(leaf == collision) do
+    throw (IO.userError "a packed-word collision did not reach exact comparison")
+
 private def checkConstArityCache : Except String Unit := do
   let name := Name.str .anonymous "arityFixture"
   let param := Name.str .anonymous "u"
@@ -55,6 +94,8 @@ private def checkConstArityCache : Except String Unit := do
 
 def main (args : List String) : IO Unit := do
   testRevDomain
+  testUniverseSubstitution
+  testMemoHeight
   IO.ofExcept checkConstArityCache
   -- Equal values read separately prevent common-subexpression elimination of the two DAGs.
   let [left, right] := args | throw (IO.userError "expected two equal seeds")
@@ -74,4 +115,4 @@ def main (args : List String) : IO Unit := do
   let closed := (List.range 800).foldl (fun e _ => Expr.app e e) value
   let expected := Expr.app (dag 0 800) (.lam (.sort .zero) closed)
   unless pair.instantiateRev #[value] == expected do throw (IO.userError "substitution lost binder depth")
-  IO.println "shared DAG, collision, domain instantiation and constant arity checks passed"
+  IO.println "shared DAG, memo-height, collision, domain, universe and constant arity checks passed"

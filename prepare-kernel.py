@@ -13,12 +13,19 @@ ROOT = Path(__file__).resolve().parent
 LAKE = ROOT / ".lake"
 DEP = LAKE / "packages/con-leche"
 PATCH = ROOT / "patches/con-leche.patch"
-# Exact contents installed by the previous release on this dependency revision.
+# Exact source blobs installed by prior versions of this project on the same pin.
 PREVIOUS_BLOBS = {
     "ConLeche/Cached/ExprOpsC.lean": {
-        "c8e59c70bc06d7dfe6bdbddddeededed3f4ed1ff", "8e0ae8035a62a38ee0875308630f6b38f908c376",
+        "7a59896dd943ad5ccc239f39a6c499ba9d3e668b", "8e0ae8035a62a38ee0875308630f6b38f908c376",
+        "b74b9f296d6b30eda44d084afb5d46398c28347c",
+        "c8e59c70bc06d7dfe6bdbddddeededed3f4ed1ff",
     },
     "ConLeche/Cached/StateC.lean": {"bbed77a36e27201a79fcb5c643aa0f9aec954e9d"},
+    "ConLeche/Kernel/Expr.lean": {
+        "b29f6388271f8548a9f9902f9ca6869f0e963578", "bda0c3786b84477a0ec743d99283283b148749e2",
+    },
+    "ConLeche/Kernel/FEnv.lean": {"367eb104eee750b94ebd01488edfb4dc3acb10cf"},
+    "ConLeche/Verify/Cached/OpsC.lean": {"41f4c332a84166fe4f2ac936d1ce9ef0089e1bd5"},
 }
 
 

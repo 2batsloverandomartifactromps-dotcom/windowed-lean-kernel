@@ -184,11 +184,17 @@ def checkPreparedExtensionIO {s : Certified} (batch : Array Declaration) (p : Pr
     (workers : Nat) : IO (Extension s batch) := do
   let ix := p.index.freeze
   let block := 16
+  let tailBlock := 4
+  -- Finer jobs near the end leave more opportunities to fill idle workers.
+  let bulkJobs := (batch.size - workers * 64) / block
+  let tailStart := bulkJobs * block
+  let jobs := bulkJobs + (batch.size - tailStart + tailBlock - 1) / tailBlock
   let job (_ : Unit) (k : Nat) : IO (Unit × Except String (CheckedRange (Passed ix p.offset batch))) :=
-    let lo := k * block
-    let hi := min (lo + block) batch.size
+    let (lo, len) := if k < bulkJobs then (k * block, block)
+      else (tailStart + (k - bulkJobs) * tailBlock, tailBlock)
+    let hi := min (lo + len) batch.size
     pure ((), (checkRange ix p.offset batch lo hi).map fun ⟨pass⟩ => ⟨lo, hi, pass⟩)
-  let (_, result) ← parMapWorkersIO workers (fun _ => ()) job (List.range ((batch.size + block - 1) / block))
+  let (_, result) ← parMapWorkersIO workers (fun _ => ()) job (List.range jobs)
   let ranges ← IO.ofExcept result
   let ⟨pass⟩ ← IO.ofExcept (collectRanges batch.size 0 ranges)
   return commit batch p pass

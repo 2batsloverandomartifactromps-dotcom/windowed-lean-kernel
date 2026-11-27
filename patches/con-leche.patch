@@ -205,10 +205,10 @@ index c4ec67fae3015e62240570d4721a2d2ad25a9b96..0c89cc3aca8405429ccb15fdc0c9cb44
  termination_by lv _ _ _ => (lv, 0, 0, 0)
  end
 diff --git a/ConLeche/Cached/ExprOpsC.lean b/ConLeche/Cached/ExprOpsC.lean
-index e206df5542bafbe728c82539b4ab50b45eae68a2..7a59896dd943ad5ccc239f39a6c499ba9d3e668b 100644
+index e206df5542bafbe728c82539b4ab50b45eae68a2..f62c3079c9d5d4e4c65eb0863e8d06bb59dfdf58 100644
 --- a/ConLeche/Cached/ExprOpsC.lean
 +++ b/ConLeche/Cached/ExprOpsC.lean
-@@ -163,6 +163,32 @@ shared-node step and returns a `Squash`, so it is `Subsingleton.elim`
+@@ -163,6 +163,48 @@ shared-node step and returns a `Squash`, so it is `Subsingleton.elim`
  (`Expr.withAddr`).  The address may choose HOW the walk computes —
  which slot, which entry is consulted — never WHAT. -/
  
@@ -238,18 +238,54 @@ index e206df5542bafbe728c82539b4ab50b45eae68a2..7a59896dd943ad5ccc239f39a6c499ba
 +  | .proj _ _ a | .fvar _ a => hasCompoundChild a
 +  | _ => false
 +
++@[csimp] theorem hasCompoundChild_eq_cached : @hasCompoundChild = @memoHasCompoundChild := by
++  rw [← beqHasCompoundChild_eq_cached]
++  have same : @isCompoundF = @beqRecursive := by
++    funext e
++    cases e <;> rfl
++  funext e
++  cases e <;> simp [hasCompoundChild, beqHasCompoundChild, same]
++
++/-- The second memo cutoff reads the same two height bits. -/
++@[inline] def memoHasDeepChild (e : @& Expr) : Bool := decide (3 ≤ e.memoHeight)
++
++@[csimp] theorem hasDeepChild_eq_cached : @hasDeepChild = @memoHasDeepChild := by
++  funext e
++  cases e <;> rw [memoHasDeepChild, memoHeight_eq] <;>
++    simp [hasDeepChild, hasCompoundChild_eq_cached, memoHasCompoundChild, ← Bool.decide_or] <;> omega
++
  /-- The packed key: the node's address over its 8-byte alignment,
  then the cursor modulo `2^16` in the low bits.  Pure `UInt64` register
  arithmetic; a tagged scalar as a `Nat` (addresses are below `2^47`).
-@@ -226,6 +252,7 @@ under the key read BEFORE the descent (the result is a `Squash`, so
- the address is unobservable: `withAddr`). -/
- @[inline] def MemoXP.shared {s : Expr → Nat → Expr} (memo : MemoXP s) (e : Expr) (c : Nat)
+@@ -220,11 +262,10 @@ fresh one. -/
+   | none => some (({} : HTab s).insert ⟨key⟩ p)
+   | some m => some (m.insert ⟨key⟩ p)
+ 
+-/-- The shared-node step over the pointer-keyed memo: the address
+-read, the probe, the validated hit — else the descent and the record
+-under the key read BEFORE the descent (the result is a `Squash`, so
+-the address is unobservable: `withAddr`). -/
+-@[inline] def MemoXP.shared {s : Expr → Nat → Expr} (memo : MemoXP s) (e : Expr) (c : Nat)
++/-- Look up a shared node under its address and cursor. A validated
++hit supplies its result. A miss recurses, then records the result under
++the original key. The squashed return makes the address unobservable. -/
++@[inline] def MemoXP.probe {s : Expr → Nat → Expr} (memo : MemoXP s) (e : Expr) (c : Nat)
      (rec : Unit → Squash (ResXP s e c)) : Squash (ResXP s e c) :=
-+  if !hasDeepChild e then rec () else
    withAddr e fun addr =>
    let key := pkey addr c
-   match memo with
-@@ -676,99 +703,102 @@ abbrev ReentRevP (vs : Array Expr) (n k d : Nat) : Type :=
+@@ -239,6 +280,11 @@ the address is unobservable: `withAddr`). -/
+     | none => Squash.lift (rec ()) fun (⟨r, hr⟩, memo) =>
+         Squash.mk (⟨r, hr⟩, memo.insert key ⟨e, r, c, hr⟩)
+ 
++/-- Bypass the table when the number of expression occurrences is bounded. -/
++@[inline] def MemoXP.shared {s : Expr → Nat → Expr} (memo : MemoXP s) (e : Expr) (c : Nat)
++    (rec : Unit → Squash (ResXP s e c)) : Squash (ResXP s e c) :=
++  if !hasDeepChild e then rec () else memo.probe e c rec
++
+ /-- The cursor-free instance (`instLevelParams`): the cursored memo at
+ cursor `0`. -/
+ abbrev MemoXP0 (s : Expr → Expr) := MemoXP (fun e _ => s e)
+@@ -676,99 +722,102 @@ abbrev ReentRevP (vs : Array Expr) (n k d : Nat) : Type :=
    (j : Nat) → j < k → (w : Expr) → ¬ j = 0 → ¬ w.bvarB ≤ d →
      { r : Expr // r = instantiateRevP vs n w j d }
  
@@ -420,7 +456,7 @@ index e206df5542bafbe728c82539b4ab50b45eae68a2..7a59896dd943ad5ccc239f39a6c499ba
  termination_by (k, sizeOf e)
  decreasing_by
    all_goals first
-@@ -787,7 +817,7 @@ def instantiateRevRange (e : @& Expr) (vs : @& Array Expr) (s n : Nat) (d : Nat
+@@ -787,7 +836,7 @@ def instantiateRevRange (e : @& Expr) (vs : @& Array Expr) (s n : Nat) (d : Nat
    let n := min n vs.size
    if hk : n - s = 0 then e
    else if hcut : e.bvarB ≤ d then e
@@ -429,27 +465,96 @@ index e206df5542bafbe728c82539b4ab50b45eae68a2..7a59896dd943ad5ccc239f39a6c499ba
  
  /-- Bulk instantiation on a reversed accumulator array: the whole
  array's range. -/
-@@ -1170,10 +1200,17 @@ def instLevelParamsXP (ks : @& List Name) (us : @& List Level)
+@@ -1097,14 +1146,26 @@ def targetAbsC (names : List Name) (lvls : List Level) (holes : List Expr) (e :
+ 
+ /-! ## Level instantiation -/
+ 
++/-- Substitute short constant level lists directly. A single parameter
++with one replacement can reuse the input or replacement list. -/
++@[noinline] def instantiateLevelArgs (ks : @& List Name) (us : @& List Level)
++    (ls : @& List Level) : { ls' // ls' = ls.map (Level.subst ks us) } :=
++  match hl : ls, ks, hu : us with
++  | [.param p], k :: _, [v] =>
++    if h : k = p then ⟨us, by simpa [Level.subst, Level.subst.go, h] using hu⟩
++    else ⟨ls, by simpa [Level.subst, Level.subst.go, h] using hl⟩
++  | [l], ks, us => ⟨[Level.subst ks us l], rfl⟩
++  | [l, r], ks, us => ⟨[Level.subst ks us l, Level.subst ks us r], rfl⟩
++  | ls, ks, us => ⟨ls.map (Level.subst ks us), rfl⟩
++
+ /-- The plain descent of `instLevelParams`: the reference of
+ `instLevelParamsXP`. -/
+-def instLevelParamsP (ks : List Name) (us : List Level) (e : Expr) : Expr :=
++def instLevelParamsP (ks : @& List Name) (us : @& List Level) (e : @& Expr) : Expr :=
+   if !e.hasLP then e else
+   match e with
+   | .bvar .. | .lit .. => e
+   | .sort u .. => mkSort (Level.subst ks us u)
+-  | .const n vs .. => mkConst n (vs.map (Level.subst ks us))
++  | .const n vs .. => mkConst n (instantiateLevelArgs ks us vs).1
+   | .fvar idx ty .. => mkFVar idx (instLevelParamsP ks us ty)
+   | .app f a .. => mkApp (instLevelParamsP ks us f) (instLevelParamsP ks us a)
+   | .lam ty body .. =>
+@@ -1120,17 +1181,22 @@ theorem instLevelParamsP_cut {ks : List Name} {us : List Level} {e : Expr}
+     (h : (!e.hasLP) = true) : instLevelParamsP ks us e = e := by
+   rw [instLevelParamsP.eq_def]; simp [h]
+ 
+-/-- The child step of `instLevelParamsXP`: the cutoff, then the
+-exclusivity read on EVERY node past it — there is no compound test
+-here, since a `const` with level parameters is a `Level.subst` per
+-occurrence and worth recording. -/
++/-- Keep the borrowed shallow-node test out of the recursive rebuild. -/
++@[noinline] def hasDeepLevelChild (e : @& Expr) : Bool :=
++  hasDeepChild e
++
++/-- Reuse a node without level parameters. The shallow-node test bounds
++the plain descent to thirteen expression occurrences, without threading
++the memo. Deep shared nodes use the existing validated memo. -/
+ @[inline] def enterLPP (ks : @& List Name) (us : @& List Level) (e : @& Expr)
+     (memo : MemoXP0 (instLevelParamsP ks us))
+     (rec : (hcut : ¬ (!e.hasLP) = true) → Squash (ResXP0 (instLevelParamsP ks us) e)) :
+     Squash (ResXP0 (instLevelParamsP ks us) e) :=
+   if hcut : (!e.hasLP) = true then Squash.mk (⟨e, (instLevelParamsP_cut hcut).symm⟩, memo)
++  else if !hasDeepLevelChild e then
++    Squash.mk (⟨instLevelParamsP ks us e, rfl⟩, memo)
+   else withExcl e fun excl =>
+-    if excl then rec hcut else memo.shared e fun _ => rec hcut
++    if excl then rec hcut else memo.probe e 0 (fun _ => rec hcut)
+ 
+ /-- The walk of `instLevelParams`. -/
+ def instLevelParamsXP (ks : @& List Name) (us : @& List Level)
+@@ -1142,7 +1208,7 @@ def instLevelParamsXP (ks : @& List Name) (us : @& List Level)
+   | .sort u .. =>
+     Squash.mk (⟨mkSort (Level.subst ks us u), by rw [instLevelParamsP.eq_def, ite_eq_right hcut]⟩, memo)
+   | .const n vs .. =>
+-    Squash.mk (⟨mkConst n (vs.map (Level.subst ks us)),
++    Squash.mk (⟨mkConst n (instantiateLevelArgs ks us vs).1,
+       by rw [instLevelParamsP.eq_def, ite_eq_right hcut]⟩, memo)
+   | .fvar idx ty .. =>
+     enterLPP ks us ty memo (fun h => instLevelParamsXP ks us memo ty h) |>.lift fun (⟨t, ht⟩, memo) =>
+@@ -1170,10 +1236,19 @@ def instLevelParamsXP (ks : @& List Name) (us : @& List Level)
      enterLPP ks us sub memo (fun h => instLevelParamsXP ks us memo sub h) |>.lift fun (⟨s', hs⟩, memo) =>
      Squash.mk (⟨mkProj sn i s', by rw [instLevelParamsP.eq_def, ite_eq_right hcut]; simp only [hs, mkProj]⟩, memo)
  
 -/-- The cached `Expr.instantiateLevelParams`: the cutoff, then the
 -walk. -/
+-def instLevelParams (ks : List Name) (us : List Level) (e : @& Expr) : Expr :=
 +/-- Test for own-parameter substitution without building a list of parameters. -/
 +def levelSubstIsIdentity : (@& List Name) → (@& List Level) → Bool
 +  | [], [] => true
 +  | k :: ks, .param n :: us => (k == n) && levelSubstIsIdentity ks us
 +  | _, _ => false
 +
-+/-- The cached `Expr.instantiateLevelParams`: return the original term
-+when it has no level parameters or the substitution is the identity. -/
- def instLevelParams (ks : List Name) (us : List Level) (e : @& Expr) : Expr :=
++/-- The cached `Expr.instantiateLevelParams`: reuse the input for an
++identity substitution or a parameter-free term, and descend directly
++through shallow terms. -/
++def instLevelParams (ks : @& List Name) (us : @& List Level) (e : @& Expr) : Expr :=
    if hcut : (!e.hasLP) = true then e else
 +  if levelSubstIsIdentity ks us then e else
++  if !hasDeepLevelChild e then instLevelParamsP ks us e else
    resTerm (instLevelParamsXP ks us none e hcut)
  
  /-! ## Constant substitution (task #497)
-@@ -1304,13 +1341,6 @@ The one walk of this file that is NOT of this shape is
+@@ -1304,13 +1379,6 @@ The one walk of this file that is NOT of this shape is
  `fvarLeavesGoC`, whose memo is a visited SET; its docstring says
  why. -/
  
@@ -463,7 +568,7 @@ index e206df5542bafbe728c82539b4ab50b45eae68a2..7a59896dd943ad5ccc239f39a6c499ba
  /-- A `Bool` memo entry: the node it was decided for, the cursor, the
  decision, and the proof — the entry is its own invariant (`PEnt` with
  `Bool` in place of the rebuilt term). -/
-@@ -1358,6 +1388,7 @@ record under the key read BEFORE the descent (`MemoXP.shared`
+@@ -1358,6 +1426,7 @@ record under the key read BEFORE the descent (`MemoXP.shared`
  verbatim, with `BEnt` for `PEnt`). -/
  @[inline] def MemoB.shared {s : Expr → Nat → Bool} (memo : MemoB s) (e : Expr) (c : Nat)
      (rec : Unit → Squash (ResB s e c)) : Squash (ResB s e c) :=
@@ -640,10 +745,615 @@ index 681c2fc3adf3fe5713a7c81621f5958f274763e3..53e98c7cc88a9340c5aead32cb68e158
 +
  end ConLeche.Cached
 diff --git a/ConLeche/Kernel/Expr.lean b/ConLeche/Kernel/Expr.lean
-index 758160738f63a77a2306df7d6cafb477aee462c5..b29f6388271f8548a9f9902f9ca6869f0e963578 100644
+index 758160738f63a77a2306df7d6cafb477aee462c5..61ed785e3beb022ccb02f2849fcd674b3cafe97f 100644
 --- a/ConLeche/Kernel/Expr.lean
 +++ b/ConLeche/Kernel/Expr.lean
-@@ -819,6 +819,15 @@ majority of the nodes of a real term. -/
+@@ -241,8 +241,8 @@ layout is
+ 
+ | bits | field | width |
+ |---|---|---|
+-| 63…32 | `hash` | 32 |
+-| 31 | *reserved* (always 0) | 1 |
++| 63…33 | `hash` | 31 |
++| 32…31 | capped expression height | 2 |
+ | 30…16 | `bvarB`, the loose-bvar bound | 15 |
+ | 15…1 | `fvarB`, the fvar range | 15 |
+ | 0 | `hasLP` | 1 |
+@@ -268,15 +268,23 @@ below is then `omega` after `UInt64.toNat`. -/
+ `satRange` reads as "at least `satRange`". -/
+ def satRange : Nat := 32767
+ 
+-/-- Assemble the packed word from a 32-bit hash, two 15-bit ranges and
+-the level-param flag.  Sums, not `|||`: the fields are disjoint, so
+-addition *is* the bitwise join, and the arithmetic form is what makes
+-the roundtrip lemmas `omega`-provable. -/
++/-- Pack the hash, capped expression height, two variable ranges and
++level-parameter flag. Addition joins the disjoint fields. -/
++@[inline] def packDataHeight (h b f : UInt64) (lp : Bool) (height : UInt64) : UInt64 :=
++  h * 8589934592 + height % 4 * 2147483648 + b * 65536 + f * 2 + (if lp then 1 else 0)
++
++/-- Pack a height-zero word using the existing four-field interface. -/
+ @[inline] def packData (h b f : UInt64) (lp : Bool) : UInt64 :=
+-  h * 4294967296 + b * 65536 + f * 2 + (if lp then 1 else 0)
++  packDataHeight h b f lp 0
++
++/-- Height capped at three. These two bits suffice for both shallow
++memoization cutoffs. -/
++@[inline] def heightOfData (w : UInt64) : UInt64 := w / 2147483648 % 4
++
++@[inline] def nextHeight (x : UInt64) : UInt64 := min 3 (x + 1)
+ 
+-/-- Hash field of a packed word (bits 63…32). -/
+-@[inline] def hashOfData (w : UInt64) : UInt64 := w / 4294967296
++/-- Hash field of a packed word (bits 63…33). -/
++@[inline] def hashOfData (w : UInt64) : UInt64 := w / 8589934592
+ 
+ /-- Loose-bvar-bound field of a packed word (bits 30…16). -/
+ @[inline] def bvarOfData (w : UInt64) : UInt64 := w / 65536 % 32768
+@@ -287,9 +295,12 @@ the roundtrip lemmas `omega`-provable. -/
+ /-- Has-level-param field of a packed word (bit 0). -/
+ @[inline] def lpOfData (w : UInt64) : Bool := w % 2 == 1
+ 
+-/-- Truncate a mixed hash to the packed word's 32 bits. -/
++/-- Truncate a mixed hash to 32 bits. -/
+ @[inline] def hash32 (w : UInt64) : UInt64 := w % 4294967296
+ 
++/-- Truncate a mixed hash to the packed word's 31 bits. -/
++@[inline] def hash31 (w : UInt64) : UInt64 := w % 2147483648
++
+ /-- A leaf's range field: `n + 1`, saturating. -/
+ @[inline] def satSucc (n : Nat) : UInt64 := UInt64.ofNat (min (n + 1) satRange)
+ 
+@@ -340,32 +351,90 @@ theorem max_lt_32768 {a b : UInt64} (ha : a.toNat < 32768)
+     (hb : b.toNat < 32768) : (max a b).toNat < 32768 := by
+   rw [toNat_max]; omega
+ 
+-theorem bvarOfData_pack (h b f : UInt64) (lp : Bool)
++theorem bvarOfData_packHeight (h b f : UInt64) (lp : Bool) (height : UInt64)
+     (hb : b.toNat < 32768) (hf : f.toNat < 32768) :
+-    bvarOfData (packData h b f lp) = b := by
++    bvarOfData (packDataHeight h b f lp height) = b := by
+   apply UInt64.toNat_inj.mp
+   cases lp <;>
+-  · simp [bvarOfData, packData, UInt64.toNat_add, UInt64.toNat_mul,
++  · simp [bvarOfData, packDataHeight, UInt64.toNat_add, UInt64.toNat_mul,
+       UInt64.toNat_div, UInt64.toNat_mod]
+     omega
+ 
+-theorem fvarOfData_pack (h b f : UInt64) (lp : Bool)
++theorem fvarOfData_packHeight (h b f : UInt64) (lp : Bool) (height : UInt64)
+     (_hb : b.toNat < 32768) (hf : f.toNat < 32768) :
+-    fvarOfData (packData h b f lp) = f := by
++    fvarOfData (packDataHeight h b f lp height) = f := by
+   apply UInt64.toNat_inj.mp
+   cases lp <;>
+-  · simp [fvarOfData, packData, UInt64.toNat_add, UInt64.toNat_mul,
++  · simp [fvarOfData, packDataHeight, UInt64.toNat_add, UInt64.toNat_mul,
+       UInt64.toNat_div, UInt64.toNat_mod]
+     omega
+ 
+-theorem lpOfData_pack (h b f : UInt64) (lp : Bool)
++theorem lpOfData_packHeight (h b f : UInt64) (lp : Bool) (height : UInt64)
+     (_hb : b.toNat < 32768) (_hf : f.toNat < 32768) :
+-    lpOfData (packData h b f lp) = lp := by
++    lpOfData (packDataHeight h b f lp height) = lp := by
+   cases lp <;>
+-  · simp [lpOfData, packData, ← UInt64.toNat_inj, UInt64.toNat_add,
++  · simp [lpOfData, packDataHeight, ← UInt64.toNat_inj, UInt64.toNat_add,
+       UInt64.toNat_mul, UInt64.toNat_mod]
+     omega
+ 
++theorem bvarOfData_pack (h b f : UInt64) (lp : Bool)
++    (hb : b.toNat < 32768) (hf : f.toNat < 32768) :
++    bvarOfData (packData h b f lp) = b :=
++  bvarOfData_packHeight h b f lp 0 hb hf
++
++theorem fvarOfData_pack (h b f : UInt64) (lp : Bool)
++    (hb : b.toNat < 32768) (hf : f.toNat < 32768) :
++    fvarOfData (packData h b f lp) = f :=
++  fvarOfData_packHeight h b f lp 0 hb hf
++
++theorem lpOfData_pack (h b f : UInt64) (lp : Bool)
++    (hb : b.toNat < 32768) (hf : f.toNat < 32768) :
++    lpOfData (packData h b f lp) = lp :=
++  lpOfData_packHeight h b f lp 0 hb hf
++
++theorem heightOfData_pack (h b f : UInt64) (lp : Bool) (height : UInt64)
++    (hb : b.toNat < 32768) (hf : f.toNat < 32768) :
++    heightOfData (packDataHeight h b f lp height) = height % 4 := by
++  apply UInt64.toNat_inj.mp
++  cases lp <;>
++  · simp [heightOfData, packDataHeight, UInt64.toNat_add, UInt64.toNat_mul,
++      UInt64.toNat_div, UInt64.toNat_mod]
++    omega
++
++private theorem heightOfData_or (a b : UInt64) :
++    heightOfData (a ||| b) = heightOfData a ||| heightOfData b := by
++  apply UInt64.toNat_inj.mp
++  simp only [heightOfData, UInt64.toNat_mod, UInt64.toNat_div, UInt64.toNat_or,
++    UInt64.reduceToNat]
++  change ((a.toNat ||| b.toNat) / 2^31) % 2^2 =
++    (a.toNat / 2^31) % 2^2 ||| (b.toNat / 2^31) % 2^2
++  rw [← Nat.shiftRight_eq_div_pow, Nat.shiftRight_or_distrib, Nat.or_mod_two_pow]
++  rw [Nat.shiftRight_eq_div_pow, Nat.shiftRight_eq_div_pow]
++
++private theorem nextHeight_or_eq_max (a b : UInt64) (ha : a.toNat < 4) (hb : b.toNat < 4) :
++    nextHeight (a ||| b) = nextHeight (max a b) := by
++  have h₁ : a = 0 ∨ a = 1 ∨ a = 2 ∨ a = 3 := by
++    simp only [← UInt64.toNat_inj, UInt64.reduceToNat]
++    omega
++  have h₂ : b = 0 ∨ b = 1 ∨ b = 2 ∨ b = 3 := by
++    simp only [← UInt64.toNat_inj, UInt64.reduceToNat]
++    omega
++  rcases h₁ with rfl | rfl | rfl | rfl <;>
++    rcases h₂ with rfl | rfl | rfl | rfl <;> decide
++
++private theorem nextHeight_or3_eq_max (a b c : UInt64)
++    (ha : a.toNat < 4) (hb : b.toNat < 4) (hc : c.toNat < 4) :
++    nextHeight (a ||| b ||| c) = nextHeight (max (max a b) c) := by
++  have h₁ : a = 0 ∨ a = 1 ∨ a = 2 ∨ a = 3 := by
++    simp only [← UInt64.toNat_inj, UInt64.reduceToNat]; omega
++  have h₂ : b = 0 ∨ b = 1 ∨ b = 2 ∨ b = 3 := by
++    simp only [← UInt64.toNat_inj, UInt64.reduceToNat]; omega
++  have h₃ : c = 0 ∨ c = 1 ∨ c = 2 ∨ c = 3 := by
++    simp only [← UInt64.toNat_inj, UInt64.reduceToNat]; omega
++  rcases h₁ with rfl | rfl | rfl | rfl <;>
++    rcases h₂ with rfl | rfl | rfl | rfl <;>
++    rcases h₃ with rfl | rfl | rfl | rfl <;> decide
++
+ /-- Kernel expressions.
+ 
+ `fvar idx type`: an opened variable, identified by its de Bruijn level
+@@ -410,10 +479,8 @@ construction time** by Lean's `@[computed_field]` feature — exactly
+   kernel's `has_univ_param`).  Level instantiation on a node without
+   it is the identity.
+ 
+-**One word holds all four** (`data`, the layout table above
+-`satRange`), which is where the node's memory goes: four separate
+-fields cost a `UInt64`, two boxed `Nat` pointers and a `Bool`; one
+-word costs eight bytes.  `bvarB` and `fvarB` *saturate* at
++The fields and capped height share the same eight-byte word (`data`,
++with the layout above `satRange`). `bvarB` and `fvarB` *saturate* at
+ `satRange`; the accessors stay **exact** by falling back, on the
+ saturated branch alone, to a memoized walk (`bvarBoundMemo`,
+ `fvarRangeMemo` in `Kernel/ExprOps.lean`).  So no lemma anywhere
+@@ -437,42 +504,45 @@ inductive Expr where
+   | lit (l : Literal)
+   | proj (structName : Name) (idx : Nat) (e : Expr)
+ with
+-  /-- The packed derived-data word: `hash` (32) ǀ reserved (1) ǀ
++  /-- The packed derived-data word: `hash` (31) ǀ height (2) ǀ
+   `bvarB` (15, saturating) ǀ `fvarB` (15, saturating) ǀ `hasLP` (1). -/
+   @[computed_field] data : Expr → UInt64
+     | .bvar i =>
+-      packData (hash32 (mixHash 3 (Hashable.hash i))) (satSucc i) 0 false
++      packDataHeight (hash31 (mixHash 3 (Hashable.hash i))) (satSucc i) 0 false 0
+     | .fvar idx ty =>
+-      packData (hash32 (mixHash 5 (mixHash (Hashable.hash idx)
++      packDataHeight (hash31 (mixHash 5 (mixHash (Hashable.hash idx)
+           (hashOfData ty.data))))
+-        0 (satSucc idx) (lpOfData ty.data)
++        0 (satSucc idx) (lpOfData ty.data) (nextHeight (heightOfData ty.data))
+     | .sort u =>
+-      packData (hash32 (mixHash 7 (levelHash u))) 0 0 (levelHasParam u)
++      packDataHeight (hash31 (mixHash 7 (levelHash u))) 0 0 (levelHasParam u) 0
+     | .const n us =>
+-      packData (hash32 (mixHash 11 (mixHash (Hashable.hash n)
+-          (levelsHash us)))) 0 0 (levelsHaveParam us)
++      packDataHeight (hash31 (mixHash 11 (mixHash (Hashable.hash n)
++          (levelsHash us)))) 0 0 (levelsHaveParam us) 0
+     | .app f a =>
+-      packData (hash32 (mixHash 17
++      packDataHeight (hash31 (mixHash 17
+           (mixHash (hashOfData f.data) (hashOfData a.data))))
+         (max (bvarOfData f.data) (bvarOfData a.data))
+         (max (fvarOfData f.data) (fvarOfData a.data))
+         (lpOfData f.data || lpOfData a.data)
++        (nextHeight (heightOfData (f.data ||| a.data)))
+     | .lam ty b =>
+-      packData (hash32 (mixHash 19
++      packDataHeight (hash31 (mixHash 19
+           (mixHash (hashOfData ty.data)
+             (hashOfData b.data))))
+         (max (bvarOfData ty.data) (satPred (bvarOfData b.data)))
+         (max (fvarOfData ty.data) (fvarOfData b.data))
+         (lpOfData ty.data || lpOfData b.data)
++        (nextHeight (heightOfData (ty.data ||| b.data)))
+     | .forallE ty b =>
+-      packData (hash32 (mixHash 23
++      packDataHeight (hash31 (mixHash 23
+           (mixHash (hashOfData ty.data)
+             (hashOfData b.data))))
+         (max (bvarOfData ty.data) (satPred (bvarOfData b.data)))
+         (max (fvarOfData ty.data) (fvarOfData b.data))
+         (lpOfData ty.data || lpOfData b.data)
++        (nextHeight (heightOfData (ty.data ||| b.data)))
+     | .letE ty v b =>
+-      packData (hash32 (mixHash 29
++      packDataHeight (hash31 (mixHash 29
+           (mixHash (hashOfData ty.data)
+             (mixHash (hashOfData v.data) (hashOfData b.data)))))
+         (max (max (bvarOfData ty.data) (bvarOfData v.data))
+@@ -480,11 +550,13 @@ with
+         (max (max (fvarOfData ty.data) (fvarOfData v.data))
+           (fvarOfData b.data))
+         (lpOfData ty.data || lpOfData v.data || lpOfData b.data)
+-    | .lit l => packData (hash32 (mixHash 31 (Hashable.hash l))) 0 0 false
++        (nextHeight (heightOfData (ty.data ||| v.data ||| b.data)))
++    | .lit l => packDataHeight (hash31 (mixHash 31 (Hashable.hash l))) 0 0 false 0
+     | .proj s i e =>
+-      packData (hash32 (mixHash 37 (mixHash (Hashable.hash s)
++      packDataHeight (hash31 (mixHash 37 (mixHash (Hashable.hash s)
+           (mixHash (Hashable.hash i) (hashOfData e.data)))))
+         (bvarOfData e.data) (fvarOfData e.data) (lpOfData e.data)
++        (nextHeight (heightOfData e.data))
+ deriving Repr, Inhabited
+ 
+ /-! ## The packed word's accessors
+@@ -499,7 +571,7 @@ walk. -/
+ 
+ namespace Expr
+ 
+-/-- The node's 32-bit hash (`O(1)`).  The recurrence reads exactly
++/-- The node's 31-bit hash (`O(1)`).  The recurrence reads exactly
+ what `is_equal` in the official kernel reads (`expr_eq_fn.cpp`); there
+ is no display data in a node (task #205), so hashing and
+ `DecidableEq` are α-equivalence outright. -/
+@@ -554,31 +626,31 @@ private theorem toNat_satPred {x : UInt64} (_hx : x.toNat < 32768) :
+ 
+ @[simp] theorem bvarBRaw_bvar (i : Nat) :
+     (Expr.bvar i).bvarBRaw = min (i + 1) satRange := by
+-  show (bvarOfData (packData _ (satSucc i) 0 false)).toNat = _
+-  rw [bvarOfData_pack _ _ _ _ (satSucc_lt i) (by decide), toNat_satSucc]
++  show (bvarOfData (packDataHeight _ (satSucc i) 0 false _)).toNat = _
++  rw [bvarOfData_packHeight _ _ _ _ _ (satSucc_lt i) (by decide), toNat_satSucc]
+ 
+ @[simp] theorem bvarBRaw_fvar (idx : Nat) (ty : Expr) :
+     (Expr.fvar idx ty).bvarBRaw = 0 := by
+-  show (bvarOfData (packData _ 0 (satSucc idx) _)).toNat = _
+-  rw [bvarOfData_pack _ _ _ _ (by decide) (satSucc_lt idx)]; rfl
++  show (bvarOfData (packDataHeight _ 0 (satSucc idx) _ _)).toNat = _
++  rw [bvarOfData_packHeight _ _ _ _ _ (by decide) (satSucc_lt idx)]; rfl
+ 
+ @[simp] theorem bvarBRaw_sort (u : Level) : (Expr.sort u).bvarBRaw = 0 := by
+-  show (bvarOfData (packData _ 0 0 _)).toNat = _
+-  rw [bvarOfData_pack _ _ _ _ (by decide) (by decide)]; rfl
++  show (bvarOfData (packDataHeight _ 0 0 _ _)).toNat = _
++  rw [bvarOfData_packHeight _ _ _ _ _ (by decide) (by decide)]; rfl
+ 
+ @[simp] theorem bvarBRaw_const (n : Name) (us : List Level) :
+     (Expr.const n us).bvarBRaw = 0 := by
+-  show (bvarOfData (packData _ 0 0 _)).toNat = _
+-  rw [bvarOfData_pack _ _ _ _ (by decide) (by decide)]; rfl
++  show (bvarOfData (packDataHeight _ 0 0 _ _)).toNat = _
++  rw [bvarOfData_packHeight _ _ _ _ _ (by decide) (by decide)]; rfl
+ 
+ @[simp] theorem bvarBRaw_lit (l : Literal) : (Expr.lit l).bvarBRaw = 0 := by
+-  show (bvarOfData (packData _ 0 0 _)).toNat = _
+-  rw [bvarOfData_pack _ _ _ _ (by decide) (by decide)]; rfl
++  show (bvarOfData (packDataHeight _ 0 0 _ _)).toNat = _
++  rw [bvarOfData_packHeight _ _ _ _ _ (by decide) (by decide)]; rfl
+ 
+ @[simp] theorem bvarBRaw_app (f a : Expr) :
+     (Expr.app f a).bvarBRaw = max f.bvarBRaw a.bvarBRaw := by
+-  show (bvarOfData (packData _ (max _ _) (max _ _) _)).toNat = _
+-  rw [bvarOfData_pack _ _ _ _
++  show (bvarOfData (packDataHeight _ (max _ _) (max _ _) _ _)).toNat = _
++  rw [bvarOfData_packHeight _ _ _ _ _
+     (max_lt_32768 (bvarOfData_lt _) (bvarOfData_lt _))
+     (max_lt_32768 (fvarOfData_lt _) (fvarOfData_lt _)), toNat_max]
+   rfl
+@@ -587,8 +659,8 @@ private theorem toNat_satPred {x : UInt64} (_hx : x.toNat < 32768) :
+     (Expr.lam ty b).bvarBRaw =
+       max ty.bvarBRaw
+         (if b.bvarBRaw = satRange then satRange else b.bvarBRaw - 1) := by
+-  show (bvarOfData (packData _ (max _ (satPred _)) (max _ _) _)).toNat = _
+-  rw [bvarOfData_pack _ _ _ _
++  show (bvarOfData (packDataHeight _ (max _ (satPred _)) (max _ _) _ _)).toNat = _
++  rw [bvarOfData_packHeight _ _ _ _ _
+     (max_lt_32768 (bvarOfData_lt _) (satPred_lt (bvarOfData_lt _)))
+     (max_lt_32768 (fvarOfData_lt _) (fvarOfData_lt _)), toNat_max,
+     toNat_satPred (bvarOfData_lt _)]
+@@ -598,8 +670,8 @@ private theorem toNat_satPred {x : UInt64} (_hx : x.toNat < 32768) :
+     (Expr.forallE ty b).bvarBRaw =
+       max ty.bvarBRaw
+         (if b.bvarBRaw = satRange then satRange else b.bvarBRaw - 1) := by
+-  show (bvarOfData (packData _ (max _ (satPred _)) (max _ _) _)).toNat = _
+-  rw [bvarOfData_pack _ _ _ _
++  show (bvarOfData (packDataHeight _ (max _ (satPred _)) (max _ _) _ _)).toNat = _
++  rw [bvarOfData_packHeight _ _ _ _ _
+     (max_lt_32768 (bvarOfData_lt _) (satPred_lt (bvarOfData_lt _)))
+     (max_lt_32768 (fvarOfData_lt _) (fvarOfData_lt _)), toNat_max,
+     toNat_satPred (bvarOfData_lt _)]
+@@ -609,9 +681,9 @@ private theorem toNat_satPred {x : UInt64} (_hx : x.toNat < 32768) :
+     (Expr.letE ty v b).bvarBRaw =
+       max (max ty.bvarBRaw v.bvarBRaw)
+         (if b.bvarBRaw = satRange then satRange else b.bvarBRaw - 1) := by
+-  show (bvarOfData (packData _ (max (max _ _) (satPred _)) (max (max _ _) _)
+-    _)).toNat = _
+-  rw [bvarOfData_pack _ _ _ _
++  show (bvarOfData (packDataHeight _ (max (max _ _) (satPred _)) (max (max _ _) _)
++    _ _)).toNat = _
++  rw [bvarOfData_packHeight _ _ _ _ _
+     (max_lt_32768 (max_lt_32768 (bvarOfData_lt _) (bvarOfData_lt _))
+       (satPred_lt (bvarOfData_lt _)))
+     (max_lt_32768 (max_lt_32768 (fvarOfData_lt _) (fvarOfData_lt _))
+@@ -621,52 +693,52 @@ private theorem toNat_satPred {x : UInt64} (_hx : x.toNat < 32768) :
+ 
+ @[simp] theorem bvarBRaw_proj (s : Name) (i : Nat) (e : Expr) :
+     (Expr.proj s i e).bvarBRaw = e.bvarBRaw := by
+-  show (bvarOfData (packData _ _ _ _)).toNat = _
+-  rw [bvarOfData_pack _ _ _ _ (bvarOfData_lt _) (fvarOfData_lt _)]
++  show (bvarOfData (packDataHeight _ _ _ _ _)).toNat = _
++  rw [bvarOfData_packHeight _ _ _ _ _ (bvarOfData_lt _) (fvarOfData_lt _)]
+   rfl
+ 
+ @[simp] theorem fvarBRaw_bvar (i : Nat) : (Expr.bvar i).fvarBRaw = 0 := by
+-  show (fvarOfData (packData _ (satSucc i) 0 false)).toNat = _
+-  rw [fvarOfData_pack _ _ _ _ (satSucc_lt i) (by decide)]; rfl
++  show (fvarOfData (packDataHeight _ (satSucc i) 0 false _)).toNat = _
++  rw [fvarOfData_packHeight _ _ _ _ _ (satSucc_lt i) (by decide)]; rfl
+ 
+ @[simp] theorem fvarBRaw_fvar (idx : Nat) (ty : Expr) :
+     (Expr.fvar idx ty).fvarBRaw = min (idx + 1) satRange := by
+-  show (fvarOfData (packData _ 0 (satSucc idx) _)).toNat = _
+-  rw [fvarOfData_pack _ _ _ _ (by decide) (satSucc_lt idx), toNat_satSucc]
++  show (fvarOfData (packDataHeight _ 0 (satSucc idx) _ _)).toNat = _
++  rw [fvarOfData_packHeight _ _ _ _ _ (by decide) (satSucc_lt idx), toNat_satSucc]
+ 
+ @[simp] theorem fvarBRaw_sort (u : Level) : (Expr.sort u).fvarBRaw = 0 := by
+-  show (fvarOfData (packData _ 0 0 _)).toNat = _
+-  rw [fvarOfData_pack _ _ _ _ (by decide) (by decide)]; rfl
++  show (fvarOfData (packDataHeight _ 0 0 _ _)).toNat = _
++  rw [fvarOfData_packHeight _ _ _ _ _ (by decide) (by decide)]; rfl
+ 
+ @[simp] theorem fvarBRaw_const (n : Name) (us : List Level) :
+     (Expr.const n us).fvarBRaw = 0 := by
+-  show (fvarOfData (packData _ 0 0 _)).toNat = _
+-  rw [fvarOfData_pack _ _ _ _ (by decide) (by decide)]; rfl
++  show (fvarOfData (packDataHeight _ 0 0 _ _)).toNat = _
++  rw [fvarOfData_packHeight _ _ _ _ _ (by decide) (by decide)]; rfl
+ 
+ @[simp] theorem fvarBRaw_lit (l : Literal) : (Expr.lit l).fvarBRaw = 0 := by
+-  show (fvarOfData (packData _ 0 0 _)).toNat = _
+-  rw [fvarOfData_pack _ _ _ _ (by decide) (by decide)]; rfl
++  show (fvarOfData (packDataHeight _ 0 0 _ _)).toNat = _
++  rw [fvarOfData_packHeight _ _ _ _ _ (by decide) (by decide)]; rfl
+ 
+ @[simp] theorem fvarBRaw_app (f a : Expr) :
+     (Expr.app f a).fvarBRaw = max f.fvarBRaw a.fvarBRaw := by
+-  show (fvarOfData (packData _ (max _ _) (max _ _) _)).toNat = _
+-  rw [fvarOfData_pack _ _ _ _
++  show (fvarOfData (packDataHeight _ (max _ _) (max _ _) _ _)).toNat = _
++  rw [fvarOfData_packHeight _ _ _ _ _
+     (max_lt_32768 (bvarOfData_lt _) (bvarOfData_lt _))
+     (max_lt_32768 (fvarOfData_lt _) (fvarOfData_lt _)), toNat_max]
+   rfl
+ 
+ @[simp] theorem fvarBRaw_lam (ty b : Expr) :
+     (Expr.lam ty b).fvarBRaw = max ty.fvarBRaw b.fvarBRaw := by
+-  show (fvarOfData (packData _ (max _ (satPred _)) (max _ _) _)).toNat = _
+-  rw [fvarOfData_pack _ _ _ _
++  show (fvarOfData (packDataHeight _ (max _ (satPred _)) (max _ _) _ _)).toNat = _
++  rw [fvarOfData_packHeight _ _ _ _ _
+     (max_lt_32768 (bvarOfData_lt _) (satPred_lt (bvarOfData_lt _)))
+     (max_lt_32768 (fvarOfData_lt _) (fvarOfData_lt _)), toNat_max]
+   rfl
+ 
+ @[simp] theorem fvarBRaw_forallE (ty b : Expr) :
+     (Expr.forallE ty b).fvarBRaw = max ty.fvarBRaw b.fvarBRaw := by
+-  show (fvarOfData (packData _ (max _ (satPred _)) (max _ _) _)).toNat = _
+-  rw [fvarOfData_pack _ _ _ _
++  show (fvarOfData (packDataHeight _ (max _ (satPred _)) (max _ _) _ _)).toNat = _
++  rw [fvarOfData_packHeight _ _ _ _ _
+     (max_lt_32768 (bvarOfData_lt _) (satPred_lt (bvarOfData_lt _)))
+     (max_lt_32768 (fvarOfData_lt _) (fvarOfData_lt _)), toNat_max]
+   rfl
+@@ -674,9 +746,9 @@ private theorem toNat_satPred {x : UInt64} (_hx : x.toNat < 32768) :
+ @[simp] theorem fvarBRaw_letE (ty v b : Expr) :
+     (Expr.letE ty v b).fvarBRaw =
+       max (max ty.fvarBRaw v.fvarBRaw) b.fvarBRaw := by
+-  show (fvarOfData (packData _ (max (max _ _) (satPred _)) (max (max _ _) _)
+-    _)).toNat = _
+-  rw [fvarOfData_pack _ _ _ _
++  show (fvarOfData (packDataHeight _ (max (max _ _) (satPred _)) (max (max _ _) _)
++    _ _)).toNat = _
++  rw [fvarOfData_packHeight _ _ _ _ _
+     (max_lt_32768 (max_lt_32768 (bvarOfData_lt _) (bvarOfData_lt _))
+       (satPred_lt (bvarOfData_lt _)))
+     (max_lt_32768 (max_lt_32768 (fvarOfData_lt _) (fvarOfData_lt _))
+@@ -685,47 +757,47 @@ private theorem toNat_satPred {x : UInt64} (_hx : x.toNat < 32768) :
+ 
+ @[simp] theorem fvarBRaw_proj (s : Name) (i : Nat) (e : Expr) :
+     (Expr.proj s i e).fvarBRaw = e.fvarBRaw := by
+-  show (fvarOfData (packData _ _ _ _)).toNat = _
+-  rw [fvarOfData_pack _ _ _ _ (bvarOfData_lt _) (fvarOfData_lt _)]
++  show (fvarOfData (packDataHeight _ _ _ _ _)).toNat = _
++  rw [fvarOfData_packHeight _ _ _ _ _ (bvarOfData_lt _) (fvarOfData_lt _)]
+   rfl
+ 
+ /-! ### The has-level-param bit, constructor by constructor -/
+ 
+ @[simp] theorem hasLP_bvar (i : Nat) : (Expr.bvar i).hasLP = false := by
+-  show lpOfData (packData _ (satSucc i) 0 false) = _
+-  rw [lpOfData_pack _ _ _ _ (satSucc_lt i) (by decide)]
++  show lpOfData (packDataHeight _ (satSucc i) 0 false _) = _
++  rw [lpOfData_packHeight _ _ _ _ _ (satSucc_lt i) (by decide)]
+ 
+ @[simp] theorem hasLP_fvar (idx : Nat) (ty : Expr) :
+     (Expr.fvar idx ty).hasLP = ty.hasLP := by
+-  show lpOfData (packData _ 0 (satSucc idx) _) = _
+-  rw [lpOfData_pack _ _ _ _ (by decide) (satSucc_lt idx)]; rfl
++  show lpOfData (packDataHeight _ 0 (satSucc idx) _ _) = _
++  rw [lpOfData_packHeight _ _ _ _ _ (by decide) (satSucc_lt idx)]; rfl
+ 
+ @[simp] theorem hasLP_sort (u : Level) :
+     (Expr.sort u).hasLP = levelHasParam u := by
+-  show lpOfData (packData _ 0 0 _) = _
+-  rw [lpOfData_pack _ _ _ _ (by decide) (by decide)]
++  show lpOfData (packDataHeight _ 0 0 _ _) = _
++  rw [lpOfData_packHeight _ _ _ _ _ (by decide) (by decide)]
+ 
+ @[simp] theorem hasLP_const (n : Name) (us : List Level) :
+     (Expr.const n us).hasLP = levelsHaveParam us := by
+-  show lpOfData (packData _ 0 0 _) = _
+-  rw [lpOfData_pack _ _ _ _ (by decide) (by decide)]
++  show lpOfData (packDataHeight _ 0 0 _ _) = _
++  rw [lpOfData_packHeight _ _ _ _ _ (by decide) (by decide)]
+ 
+ @[simp] theorem hasLP_lit (l : Literal) : (Expr.lit l).hasLP = false := by
+-  show lpOfData (packData _ 0 0 _) = _
+-  rw [lpOfData_pack _ _ _ _ (by decide) (by decide)]
++  show lpOfData (packDataHeight _ 0 0 _ _) = _
++  rw [lpOfData_packHeight _ _ _ _ _ (by decide) (by decide)]
+ 
+ @[simp] theorem hasLP_app (f a : Expr) :
+     (Expr.app f a).hasLP = (f.hasLP || a.hasLP) := by
+-  show lpOfData (packData _ (max _ _) (max _ _) _) = _
+-  rw [lpOfData_pack _ _ _ _
++  show lpOfData (packDataHeight _ (max _ _) (max _ _) _ _) = _
++  rw [lpOfData_packHeight _ _ _ _ _
+     (max_lt_32768 (bvarOfData_lt _) (bvarOfData_lt _))
+     (max_lt_32768 (fvarOfData_lt _) (fvarOfData_lt _))]
+   rfl
+ 
+ @[simp] theorem hasLP_lam (ty b : Expr) :
+     (Expr.lam ty b).hasLP = (ty.hasLP || b.hasLP) := by
+-  show lpOfData (packData _ (max _ (satPred _)) (max _ _) _) = _
+-  rw [lpOfData_pack _ _ _ _
++  show lpOfData (packDataHeight _ (max _ (satPred _)) (max _ _) _ _) = _
++  rw [lpOfData_packHeight _ _ _ _ _
+     (max_lt_32768 (bvarOfData_lt _) (satPred_lt (bvarOfData_lt _)))
+     (max_lt_32768 (fvarOfData_lt _) (fvarOfData_lt _))]
+   rfl
+@@ -733,17 +805,17 @@ private theorem toNat_satPred {x : UInt64} (_hx : x.toNat < 32768) :
+ @[simp] theorem hasLP_forallE (ty b : Expr) :
+     (Expr.forallE ty b).hasLP =
+       (ty.hasLP || b.hasLP) := by
+-  show lpOfData (packData _ (max _ (satPred _)) (max _ _) _) = _
+-  rw [lpOfData_pack _ _ _ _
++  show lpOfData (packDataHeight _ (max _ (satPred _)) (max _ _) _ _) = _
++  rw [lpOfData_packHeight _ _ _ _ _
+     (max_lt_32768 (bvarOfData_lt _) (satPred_lt (bvarOfData_lt _)))
+     (max_lt_32768 (fvarOfData_lt _) (fvarOfData_lt _))]
+   rfl
+ 
+ @[simp] theorem hasLP_letE (ty v b : Expr) :
+     (Expr.letE ty v b).hasLP = (ty.hasLP || v.hasLP || b.hasLP) := by
+-  show lpOfData (packData _ (max (max _ _) (satPred _)) (max (max _ _) _)
+-    _) = _
+-  rw [lpOfData_pack _ _ _ _
++  show lpOfData (packDataHeight _ (max (max _ _) (satPred _)) (max (max _ _) _)
++    _ _) = _
++  rw [lpOfData_packHeight _ _ _ _ _
+     (max_lt_32768 (max_lt_32768 (bvarOfData_lt _) (bvarOfData_lt _))
+       (satPred_lt (bvarOfData_lt _)))
+     (max_lt_32768 (max_lt_32768 (fvarOfData_lt _) (fvarOfData_lt _))
+@@ -752,10 +824,101 @@ private theorem toNat_satPred {x : UInt64} (_hx : x.toNat < 32768) :
+ 
+ @[simp] theorem hasLP_proj (s : Name) (i : Nat) (e : Expr) :
+     (Expr.proj s i e).hasLP = e.hasLP := by
+-  show lpOfData (packData _ _ _ _) = _
+-  rw [lpOfData_pack _ _ _ _ (bvarOfData_lt _) (fvarOfData_lt _)]
++  show lpOfData (packDataHeight _ _ _ _ _) = _
++  rw [lpOfData_packHeight _ _ _ _ _ (bvarOfData_lt _) (fvarOfData_lt _)]
+   rfl
+ 
++/-- The height used by the memo cutoffs. Every expression leaf has
++height zero. The value never exceeds three. -/
++@[inline] def memoHeight (e : @& Expr) : Nat := (heightOfData e.data).toNat
++
++private theorem heightOfData_lt (w : UInt64) : (heightOfData w).toNat < 4 := by
++  simp [heightOfData, UInt64.toNat_mod]
++  omega
++
++private theorem heightMax_lt {a b : UInt64} (ha : a.toNat < 4) (hb : b.toNat < 4) :
++    (max a b).toNat < 4 := by
++  rw [toNat_max]
++  omega
++
++private theorem toNat_nextHeight (x : UInt64) (hx : x.toNat < 4) :
++    (nextHeight x).toNat = min 3 (x.toNat + 1) := by
++  have ha : (x + 1).toNat = x.toNat + 1 := by
++    rw [UInt64.toNat_add, UInt64.toNat_one]
++    exact Nat.mod_eq_of_lt (by simp; omega)
++  simp only [nextHeight, Min.min]
++  split
++  · rename_i h
++    have h' : 3 ≤ x.toNat + 1 := by simpa [UInt64.le_iff_toNat_le, ha] using h
++    rw [ite_eq_left h']
++    rfl
++  · rename_i h
++    have h' : ¬ 3 ≤ x.toNat + 1 := by simpa [UInt64.le_iff_toNat_le, ha] using h
++    rw [ha, ite_eq_right h']
++
++/-- Reconstruct the structural height recurrence from the packed word. -/
++theorem memoHeight_eq (e : Expr) : e.memoHeight =
++    match e with
++    | .app f a | .lam f a | .forallE f a => min 3 (max f.memoHeight a.memoHeight + 1)
++    | .letE t v b => min 3 (max (max t.memoHeight v.memoHeight) b.memoHeight + 1)
++    | .proj _ _ a | .fvar _ a => min 3 (a.memoHeight + 1)
++    | _ => 0 := by
++  have finishHeight (h b f : UInt64) (lp : Bool) (d : UInt64)
++      (hb : b.toNat < 32768) (hf : f.toNat < 32768) (hd : d.toNat < 4) :
++      (heightOfData (packDataHeight h b f lp (nextHeight d))).toNat = min 3 (d.toNat + 1) := by
++    rw [heightOfData_pack _ _ _ _ _ hb hf, UInt64.toNat_mod, toNat_nextHeight _ hd]
++    simp
++    omega
++  cases e with
++  | bvar i =>
++    show (heightOfData (packDataHeight _ (satSucc i) 0 false 0)).toNat = 0
++    rw [heightOfData_pack _ _ _ _ _ (satSucc_lt i) (by decide)]
++    rfl
++  | fvar i ty =>
++    show (heightOfData (packDataHeight _ 0 (satSucc i) _ _)).toNat = _
++    exact finishHeight _ _ _ _ _ (by decide) (satSucc_lt i) (heightOfData_lt _)
++  | sort u =>
++    show (heightOfData (packDataHeight _ 0 0 _ 0)).toNat = 0
++    rw [heightOfData_pack _ _ _ _ _ (by decide) (by decide)]
++    rfl
++  | const n us =>
++    show (heightOfData (packDataHeight _ 0 0 _ 0)).toNat = 0
++    rw [heightOfData_pack _ _ _ _ _ (by decide) (by decide)]
++    rfl
++  | app f a =>
++    show (heightOfData (packDataHeight _ (max _ _) (max _ _) _ _)).toNat = _
++    rw [heightOfData_or, nextHeight_or_eq_max _ _ (heightOfData_lt _) (heightOfData_lt _)]
++    rw [finishHeight _ _ _ _ _ (max_lt_32768 (bvarOfData_lt _) (bvarOfData_lt _))
++      (max_lt_32768 (fvarOfData_lt _) (fvarOfData_lt _))
++      (heightMax_lt (heightOfData_lt _) (heightOfData_lt _)), toNat_max]
++    rfl
++  | lam t b | forallE t b =>
++    show (heightOfData (packDataHeight _ (max _ (satPred _)) (max _ _) _ _)).toNat = _
++    rw [heightOfData_or, nextHeight_or_eq_max _ _ (heightOfData_lt _) (heightOfData_lt _)]
++    rw [finishHeight _ _ _ _ _
++      (max_lt_32768 (bvarOfData_lt _) (satPred_lt (bvarOfData_lt _)))
++      (max_lt_32768 (fvarOfData_lt _) (fvarOfData_lt _))
++      (heightMax_lt (heightOfData_lt _) (heightOfData_lt _)), toNat_max]
++    rfl
++  | letE t v b =>
++    show (heightOfData (packDataHeight _ (max (max _ _) (satPred _)) (max (max _ _) _) _ _)).toNat = _
++    rw [heightOfData_or, heightOfData_or,
++      nextHeight_or3_eq_max _ _ _ (heightOfData_lt _) (heightOfData_lt _) (heightOfData_lt _)]
++    rw [finishHeight _ _ _ _ _
++      (max_lt_32768 (max_lt_32768 (bvarOfData_lt _) (bvarOfData_lt _))
++        (satPred_lt (bvarOfData_lt _)))
++      (max_lt_32768 (max_lt_32768 (fvarOfData_lt _) (fvarOfData_lt _)) (fvarOfData_lt _))
++      (heightMax_lt (heightMax_lt (heightOfData_lt _) (heightOfData_lt _)) (heightOfData_lt _)),
++      toNat_max, toNat_max]
++    rfl
++  | lit l =>
++    show (heightOfData (packDataHeight _ 0 0 false 0)).toNat = 0
++    rw [heightOfData_pack _ _ _ _ _ (by decide) (by decide)]
++    rfl
++  | proj n i a =>
++    show (heightOfData (packDataHeight _ _ _ _ _)).toNat = _
++    exact finishHeight _ _ _ _ _ (bvarOfData_lt _) (fvarOfData_lt _) (heightOfData_lt _)
++
+ /-! ## Equality
+ 
+ The official kernel's `is_equal`: pointer identity, then the computed
+@@ -819,6 +982,26 @@ majority of the nodes of a real term. -/
    | .fvar .. | .app .. | .lam .. | .forallE .. | .letE .. | .proj .. => true
    | _ => false
  
@@ -656,10 +1366,21 @@ index 758160738f63a77a2306df7d6cafb477aee462c5..b29f6388271f8548a9f9902f9ca6869f
 +  | .proj _ _ a | .fvar _ a => beqRecursive a
 +  | _ => false
 +
++theorem beqRecursive_eq_height (e : Expr) : e.beqRecursive = decide (0 < e.memoHeight) := by
++  cases e <;> rw [memoHeight_eq] <;> simp [beqRecursive] <;> omega
++
++/-- Bottom-level compounds can be recognized with one packed-word read. -/
++@[inline] def memoHasCompoundChild (e : @& Expr) : Bool := decide (2 ≤ e.memoHeight)
++
++@[csimp] theorem beqHasCompoundChild_eq_cached : @beqHasCompoundChild = @memoHasCompoundChild := by
++  funext e
++  cases e <;> rw [memoHasCompoundChild, memoHeight_eq] <;>
++    simp [beqHasCompoundChild, beqRecursive_eq_height, ← Bool.decide_or] <;> omega
++
  /-- Is the expression an application?  The spine test of `beqGoX`. -/
  @[inline] def beqIsApp : Expr → Bool
    | .app .. => true
-@@ -977,23 +986,21 @@ replace.  Code outside the equality uses `ptrDec`. -/
+@@ -977,23 +1160,21 @@ replace.  Code outside the equality uses `ptrDec`. -/
  @[inline] def ptrDecStruct (a b : Expr) : Decidable (a = b) :=
    ConLeche.ptrDecEq withPtrEq ConLeche.withPtrEq_eq a b (fun _ => decEq a b)
  
@@ -691,7 +1412,7 @@ index 758160738f63a77a2306df7d6cafb477aee462c5..b29f6388271f8548a9f9902f9ca6869f
  /-! ### The memo discipline: memoise only what is shared (task #319)
  
  The memo is the substitution walks' (`ConLeche/Cached/ExprOpsC.lean`,
-@@ -1012,10 +1019,8 @@ are borrowed already.
+@@ -1012,10 +1193,8 @@ are borrowed already.
  
  The child step `enterBeq` plays `enter*P`'s part: the pointer test,
  the computed-word test, the leaf test, then the two exclusivity
@@ -704,7 +1425,7 @@ index 758160738f63a77a2306df7d6cafb477aee462c5..b29f6388271f8548a9f9902f9ca6869f
  is never asked (it reaches `beqGoX` past `beqMemo`'s pointer and word
  tests and cannot recur), and nothing bounds the table but the
  comparison's own end.  The entries are `EqPair`s (the pair, its two
-@@ -1029,27 +1034,16 @@ per-node result is the state object itself, so the descent allocates
+@@ -1029,27 +1208,16 @@ per-node result is the state object itself, so the descent allocates
  only the memo's entries, as official's `apply` returning a `bool`
  (task #574).  `beqMemo_eq` is three lines, as it always was.
  
@@ -739,7 +1460,7 @@ index 758160738f63a77a2306df7d6cafb477aee462c5..b29f6388271f8548a9f9902f9ca6869f
    | table (m : BeqMap)
  
  /-- Is the comparison still going (no unequal pair found)? -/
-@@ -1057,15 +1051,20 @@ inductive BeqSt where
+@@ -1057,15 +1225,20 @@ inductive BeqSt where
    | .fail => false
    | _ => true
  
@@ -768,7 +1489,7 @@ index 758160738f63a77a2306df7d6cafb477aee462c5..b29f6388271f8548a9f9902f9ca6869f
    cases st <;> rfl
  
  /-- The write-back of a proved-equal pair at its addresses: the entry
-@@ -1076,7 +1075,7 @@ own parameters owned (the compiler keeps a self tail call by owning
+@@ -1076,7 +1249,7 @@ own parameters owned (the compiler keeps a self tail call by owning
  the parameter an owned argument is passed to). -/
  @[noinline] def BeqSt.recordEq (st : BeqSt) (a b : @& Expr) (pa pb : USize) (h : a = b) :
      BeqSt :=
@@ -777,7 +1498,7 @@ index 758160738f63a77a2306df7d6cafb477aee462c5..b29f6388271f8548a9f9902f9ca6869f
  
  /-- A state the descent may enter a node with: one that is not `fail`.
  A subtype, so the proof is erased and the descent's parameter is the
-@@ -1113,10 +1112,10 @@ moved along an equivalence of the two equalities (erased). -/
+@@ -1113,10 +1286,10 @@ moved along an equivalence of the two equalities (erased). -/
    Squash.lift r fun r => Quot.mk _ ⟨r.1, r.2.trans e⟩
  
  /-- The child step of `beqGoX`: pointer identity, the computed word,
@@ -792,7 +1513,7 @@ index 758160738f63a77a2306df7d6cafb477aee462c5..b29f6388271f8548a9f9902f9ca6869f
  the references inside the terms (the requirement stated in
  `ConLeche/Cached/ExprOpsC.lean`; the check is the IR audit). -/
  @[inline] def enterBeq (st : BeqOk) (a b : @& Expr)
-@@ -1130,9 +1129,14 @@ the references inside the terms (the requirement stated in
+@@ -1130,9 +1303,14 @@ the references inside the terms (the requirement stated in
      if ea then rec st
      else withExcl b fun eb =>
      if eb then rec st
@@ -807,7 +1528,7 @@ index 758160738f63a77a2306df7d6cafb477aee462c5..b29f6388271f8548a9f9902f9ca6869f
          | .table m => probeHit m (beqKey pa pb) pa pb a b
          | _ => ⟨false, fun h => Bool.noConfusion h⟩
        if hh : hit.1 then .yes st (hit.2 hh)
-@@ -1264,8 +1268,7 @@ def beqGoX (st : BeqOk) (a b : @& Expr) : BeqOutX a b :=
+@@ -1264,8 +1442,7 @@ def beqGoX (st : BeqOk) (a b : @& Expr) : BeqOutX a b :=
      .no (fun e => Expr.noConfusion e)
  termination_by structural a
  
@@ -1145,7 +1866,7 @@ index d6081d9c3ad938714fa0745607b7cb6892d60b20..462f991439ddf71e1629f459d5395ded
      ensureSortI_congr hfe h, h]
  
 diff --git a/ConLeche/Verify/Cached/OpsC.lean b/ConLeche/Verify/Cached/OpsC.lean
-index f912d05cd3bc0c848b61ea6166c08e58985bc04b..41f4c332a84166fe4f2ac936d1ce9ef0089e1bd5 100644
+index f912d05cd3bc0c848b61ea6166c08e58985bc04b..26e6f9eba6a236e2554d2e0fe88e9e4a66fe1553 100644
 --- a/ConLeche/Verify/Cached/OpsC.lean
 +++ b/ConLeche/Verify/Cached/OpsC.lean
 @@ -3,6 +3,7 @@ module
@@ -1156,7 +1877,16 @@ index f912d05cd3bc0c848b61ea6166c08e58985bc04b..41f4c332a84166fe4f2ac936d1ce9ef0
  import ConLeche.Verify.AbstractRange
  import ConLeche.Verify.Subst
  
-@@ -907,14 +908,33 @@ theorem instLevelParamsP_spec {ks : List Name} {us : List Level} : ∀ (e : Expr
+@@ -857,7 +858,7 @@ theorem instLevelParamsP_spec {ks : List Name} {us : List Level} : ∀ (e : Expr
+     split
+     · rename_i hcut
+       exact (hasLP_false (by simpa using hcut)).symm
+-    · rfl
++    · exact congrArg (Expr.const n) (Expr.instantiateLevelArgs ks us vs).property
+   | fvar idx ty iht =>
+     rw [Expr.instLevelParamsP.eq_def]
+     split
+@@ -907,14 +908,35 @@ theorem instLevelParamsP_spec {ks : List Name} {us : List Level} : ∀ (e : Expr
        rw [mkProj_eq, ih]
        rfl
  
@@ -1187,8 +1917,10 @@ index f912d05cd3bc0c848b61ea6166c08e58985bc04b..41f4c332a84166fe4f2ac936d1ce9ef0
 +  · split
 +    · rename_i hidentity
 +      rw [levels_eq_map_of_isIdentity hidentity, Expr.instantiateLevelParams_self]
-+    · rw [Expr.resTerm_eq]
-+      exact instLevelParamsP_spec e
++    · split
++      · exact instLevelParamsP_spec e
++      · rw [Expr.resTerm_eq]
++        exact instLevelParamsP_spec e
  
  /-- The executable projection-type instantiation is the spec's
  (`ProjEntry.typeAt`), value for value — the two memoized walks each

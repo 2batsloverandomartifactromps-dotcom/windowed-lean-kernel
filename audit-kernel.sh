@@ -12,12 +12,15 @@ lake build +WindowCheck +WindowGraph +WindowMemoBounds
 flat=(WindowKernel.extend WindowKernel.checkPreparedIO WindowKernel.checkPreparedExtensionIO
        WindowKernel.Extension.acceptsAppend WindowKernel.Certified.acceptsPrefix
        WindowKernel.accepted WindowKernel.challenge_model verifyBytes verifyResidentBytes
-       ConLeche.Expr.instLevelParams_spec WindowKernel.scanCanonicalApp_eq WindowKernel.consume_app
+       ConLeche.Expr.instLevelParams_spec ConLeche.Expr.instantiateLevelArgs
+       WindowKernel.scanCanonicalApp_eq WindowKernel.consume_app
        WindowByteCompare.modelCompare_sound WindowInputs.modelTee_capture
        CachedReceipt.reuse CachedReceipt.reuse_some_iff
        WindowKernel.SymbolCheckpoint.restore_capture WindowKernel.SymbolCheckpoint.restore_insert
        WindowKernel.scanLineFwd_extend WindowKernel.scanLineFwd_prepend WindowKernel.firstEnd_spec
-       ConLeche.Expr.beqMemo_iff ConLeche.FBase.find_eq_fused ConLeche.FBase.findTable_eq_fused
+       ConLeche.Expr.beqMemo_iff ConLeche.Expr.beqHasCompoundChild_eq_cached
+       ConLeche.Expr.hasDeepChild_eq_cached ConLeche.Expr.hasCompoundChild_eq_cached
+       ConLeche.FBase.find_eq_fused ConLeche.FBase.findTable_eq_fused
        ConLeche.FEnv.contains_eq ConLeche.Cached.recordJob_eq_noInstall
        ConLeche.Expr.instantiateRevRange_spec ConLeche.Expr.allLevelParamsDefinedC_spec
        ConLeche.Cached.constsResolveFC_spec ConLeche.Cached.matchesRevDomain_spec

@@ -47,10 +47,13 @@ def main():
                  "private_mathlib", "prime_challenge", "output"):
         parser.add_argument(name, type=lambda path: Path(path).resolve())
     parser.add_argument("--cores", default="0-3")
+    parser.add_argument("--workers", type=int, default=4, help="solution workers in both executables")
     parser.add_argument("--cold-limit", default="2G", help="systemd MemoryMax for each trial (default 2G)")
     parser.add_argument("--perf", choices=("user", "sudo"),
                         help="count user-mode instructions and cycles during checking")
     args = parser.parse_args()
+    if args.workers < 1:
+        parser.error("--workers must be positive")
     digest = PEERS["digest"]
     if digest(args.private_mathlib) != PEERS["MATHLIB_SHA256"] or digest(args.prime_challenge) != CLAIM_DIGEST:
         parser.error("unexpected benchmark input digest")
@@ -73,7 +76,7 @@ def main():
                 program = counted_checker(work, checker, args.perf) if args.perf else checker
                 result = PEERS["run_trial"]("windowed", checker.parent, args.private_mathlib,
                     args.prime_challenge.read_bytes(), trial, "cold", args.cores, program,
-                    challenge_count=382, window_planner=planner, cold_limit=args.cold_limit)
+                    window_workers=args.workers, challenge_count=382, window_planner=planner, cold_limit=args.cold_limit)
                 if args.perf and result == "accepted":
                     (work / "perf.tsv").replace(trial / "perf.tsv")
                     counts = read_counters(trial / "perf.tsv")

@@ -24,14 +24,16 @@ make test
 ./replay-grh.sh "$HOME/.cache/window-kernel/grh"
 ```
 
-On x86-64 Linux, `make optimized` also builds a profile-guided executable. It trains on the standard-library module `Init.Data.List.Lemmas`. Training requires `leanexport`, a host Clang with the compiler-rt profiling runtime, and the matching `llvm-profdata`. This checkout has Clang and llvm-profdata 21.1.8 under `.lake/profile-llvm`, so `make optimized` can train locally. Lean’s pinned Clang 23.1.1 compiled and linked the executable used for verification.
+On the official Lean 4.36.0 x86-64 Linux distribution, build the fastest measured executable with the commands below. The first build uses Python 3.11+, curl, tar, zstd and dpkg-deb to fetch the pinned Lean and mimalloc sources, the release's LLVM SDK, and development headers. It retains 23 MiB of build inputs under `.lake`. The executable runs independently of those files.
 
 ```sh
-PROFILE_CLANG=clang-21 LLVM_PROFDATA=llvm-profdata-21 make optimized
+make optimized-runtime
 ./window-check --print-path
 ```
 
-`./window-check`, `./window-cache verify`, and the GRH replay select the optimized binary for the matching Lake build. After rebuilding the checker, they select the new portable executable until the next `make optimized`. Lake’s original executable remains available at `.lake/build/bin/window-check`. The training run provides branch counts to the compiler. Every new proof still goes through the verified checks.
+The native build trains on a separate export of `Init.Data.List.Lemmas`. Clang 23.1.1 and ThinLTO compile the hot checker modules together with the original Lean allocator and object runtime. The build verifies the archive digests, checks the extracted files against a pinned digest, and verifies the training input in both native builds before publishing the executable. Its branch counts guide code generation. Every fresh proof goes through the kernel. [Build inputs and source pins](native_runtime.py)
+
+`make optimized` reuses the prepared runtime sources on this machine. On a checkout without them, it builds a checker-only profile using a host Clang, its compiler-rt profiling runtime, and the matching llvm-profdata. `PROFILE_CLANG` and `LLVM_PROFDATA` select those tools. The launcher, flat cache worker, and GRH replay use the optimized executable for the current Lake build. A new Lake build selects the portable executable until the next optimization.
 
 The script checks the compressed and uncompressed SHA-256 digests of both files. It caches the two downloads and removes its temporary challenge, last-use plan, and scratch files after the run. Allow about 10 GB of free disk for downloads and working files, plus space for the Lean toolchain and build. To reproduce the whole-job memory limit on a systemd host with a user manager and cgroup v2, run the built project with
 
@@ -79,7 +81,7 @@ The resident table admits up to 64 modules. Its default budget is 2,000,000 esti
 
 1. The planner scans the NDJSON in windows of 1,048,576 lines. It records the final window that uses each expression ID referenced across a boundary. It groups these uses on disk and reduces one group at a time.
 2. The checker reads up to 4 MiB at a time and carries a partial record across reads. It uses con-leche’s scanner and declaration builders. Recent expression IDs occupy an array. Older IDs occupy sparse 256-ID pages with a bit per possible ID and one expression reference per live ID. A lookup of an evicted ID fails. Expression IDs are consecutive and can never be rebound. Removing a lookup entry allows Lean’s reference counting to reclaim the term when its final parent also releases it.
-3. Workers claim blocks of 16 declarations. Each block runs the verified checks against the prefix visible at each declaration. The kernel checks that the returned ranges cover the batch. The index and ordered environment share installed constants and projection tables. A successful batch contributes checked types, transparent definition bodies, and inductive and reduction information to the index. The checker releases the batch’s declaration records and their opaque proof bodies. Later input references and shared subterms can keep a body alive.
+3. Workers claim blocks of 16 declarations and switch to blocks of four near the end of each batch. Each block runs the verified checks against the prefix visible at each declaration. The kernel checks that the returned ranges cover the batch. The index and ordered environment share installed constants and projection tables. A successful batch contributes checked types, transparent definition bodies, and inductive and reduction information to the index. The checker releases the batch’s declaration records and their opaque proof bodies. Later input references and shared subterms can keep a body alive.
 4. At EOF, the checker releases the solution lookup index and compares the independent challenge with the accumulated solution environment. A missing theorem, a mismatched statement, an unjustified axiom, or an invalid proof prevents acceptance.
 
 The checker finishes each window before decoding the next one. `LEAN_NUM_THREADS` sets the solution worker count and defaults to four. `WINDOW_PROFILE=1` reports the time spent reading and retiring terms, building the index, and checking declarations.

@@ -5,7 +5,7 @@ import struct
 import subprocess
 from tempfile import TemporaryDirectory
 
-from native_checker import build_stamp, selected_checker
+from native_checker import RUNTIME_MARKER, build_stamp, selected_checker
 
 ROOT = Path(__file__).resolve().parent
 CHECKER = selected_checker()
@@ -28,6 +28,8 @@ def test_native_selection(binaries):
     tuned.write_bytes(b"b")
     assert selected_checker(binaries) == base
     stamp.write_text(build_stamp(base))
+    assert selected_checker(binaries) == tuned
+    stamp.write_text(build_stamp(base) + RUNTIME_MARKER)
     assert selected_checker(binaries) == tuned
     replacement = binaries / "replacement"
     replacement.write_bytes(b"c")
@@ -186,8 +188,10 @@ def main():
         run(False, "line 11: expected a decimal number")
         append_app(b'{"app":{"arg":7,"fn":8},"ie":7}\n')
         run(False, "line 11: undefined expression 8")
-        # Ten digits fit the fast path. Eleven use the general scanner.
-        for fn in (b"9876543210", b"19876543210"):
+        # Exercise both digit groups and the fallback at eleven digits.
+        append_app(b'{"app":{"arg":1,"fn":01234567},"ie":7}\n')
+        run(False, "line 11: expected a decimal number")
+        for fn in (b"9876", b"7654321", b"87654321", b"9876543210", b"19876543210"):
             append_app(b'{"app":{"arg":1,"fn":' + fn + b'},"ie":7}\n')
             run(False, f"line 11: undefined expression {fn.decode()}")
         append_app(canonical, carried=(0, 1))

@@ -11,11 +11,14 @@ import subprocess
 import sys
 import tempfile
 
+import native_runtime
+
 ROOT = Path(__file__).resolve().parent
 BIN = ROOT / ".lake/build/bin"
 BASE = BIN / "window-check"
 TUNED = BIN / "window-check-pgo"
 STAMP = BIN / "window-check-pgo.source"
+RUNTIME_MARKER = "runtime " + native_runtime.RUNTIME_SHA + "\n"
 
 
 def build_stamp(base=BASE):
@@ -27,7 +30,9 @@ def selected_checker(binaries=BIN):
     base = binaries / BASE.name
     tuned = binaries / TUNED.name
     try:
-        if (binaries / STAMP.name).read_text() == build_stamp(base) and tuned.is_file():
+        stamp = (binaries / STAMP.name).read_text()
+        source = build_stamp(base)
+        if stamp in (source, source + RUNTIME_MARKER) and tuned.is_file():
             return tuned
     except FileNotFoundError:
         pass
@@ -47,7 +52,7 @@ def hot_source(obj):
     return None
 
 
-def native_link(work, tool, profile_cc, runtime, counts, training):
+def native_link(work, tool, profile_cc, runtime, counts, training, tune_runtime=False):
     directory = work / ("instrumented" if training else "optimized")
     directory.mkdir()
     args = shlex.split((BIN / "window-check.rsp").read_text())
@@ -65,12 +70,14 @@ def native_link(work, tool, profile_cc, runtime, counts, training):
     env = dict(os.environ)
     if training:
         env["LEAN_CC"] = profile_cc
-        flags += ["-isystem", str(tool / "include/clang"), "-fprofile-instr-generate", "-fprofile-update=atomic"]
+        profile_flags = ["-fprofile-instr-generate", "-fprofile-update=atomic"]
+        flags += ["-isystem", str(tool / "include/clang"), *profile_flags]
         args += ["-Wl,-u,__llvm_profile_runtime", str(runtime)]
     else:
         env.pop("LEAN_CC", None)
-        flags += ["-fprofile-instr-use=" + str(counts), "-flto=thin", "-Werror=profile-instr-out-of-date",
-                  "-Wno-profile-instr-unprofiled"]
+        profile_flags = ["-fprofile-instr-use=" + str(counts), "-flto=thin",
+                         "-Werror=profile-instr-out-of-date", "-Wno-profile-instr-unprofiled"]
+        flags += profile_flags
         args += ["-flto=thin", "-Wl,--thinlto-jobs=4", "-O3"]
 
     def compile_object(job):
@@ -79,6 +86,8 @@ def native_link(work, tool, profile_cc, runtime, counts, training):
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(compile_object, jobs))
+    if tune_runtime:
+        args[:0] = native_runtime.compile_objects(tool, directory, profile_flags)
     response = directory / "link.rsp"
     response.write_text(shlex.join(args))
     binary = directory / "window-check"
@@ -86,21 +95,26 @@ def native_link(work, tool, profile_cc, runtime, counts, training):
     return binary
 
 
-def train(work):
+def train(work, tool, tune_runtime):
     stamp = build_stamp()
-    tool = Path(subprocess.check_output(["lean", "--print-prefix"], text=True).strip())
-    local_tools = str(ROOT / ".lake/profile-llvm/bin")
-    cc = (os.environ.get("PROFILE_CLANG") or shutil.which("clang", path=local_tools) or
-          shutil.which("clang") or str(tool / "bin/clang"))
-    compiler_dir = str(Path(shutil.which(cc) or cc).resolve().parent)
-    profdata = (os.environ.get("LLVM_PROFDATA") or shutil.which("llvm-profdata", path=compiler_dir) or
-                shutil.which("llvm-profdata"))
-    library = "libclang_rt.profile-x86_64.a"
-    runtime = Path(subprocess.check_output([cc, "--print-file-name=" + library], text=True).strip())
+    if tune_runtime:
+        native_runtime.validate(native_runtime.KIT)
+        cc = str(tool / "bin/clang")
+        profdata = native_runtime.KIT / "sdk/bin/llvm-profdata"
+        runtime = native_runtime.KIT / native_runtime.PROFILE
+    else:
+        local_tools = str(ROOT / ".lake/profile-llvm/bin")
+        cc = (os.environ.get("PROFILE_CLANG") or shutil.which("clang", path=local_tools) or
+              shutil.which("clang") or str(tool / "bin/clang"))
+        compiler_dir = str(Path(shutil.which(cc) or cc).resolve().parent)
+        profdata = (os.environ.get("LLVM_PROFDATA") or shutil.which("llvm-profdata", path=compiler_dir) or
+                    shutil.which("llvm-profdata"))
+        library = "libclang_rt.profile-x86_64.a"
+        runtime = Path(subprocess.check_output([cc, "--print-file-name=" + library], text=True).strip())
     if not profdata or not runtime.is_file():
         raise RuntimeError("set PROFILE_CLANG and LLVM_PROFDATA to a host LLVM installation with compiler-rt profiling")
     counts = work / "counts.profdata"
-    instrumented = native_link(work, tool, cc, runtime, counts, training=True)
+    instrumented = native_link(work, tool, cc, runtime, counts, training=True, tune_runtime=tune_runtime)
     proof, header, plan = (work / name for name in ("train.ndjson", "header.ndjson", "plan"))
     with proof.open("wb") as out:
         subprocess.run(["lake", "env", "leanexport", "Init.Data.List.Lemmas"], cwd=ROOT, stdout=out, check=True)
@@ -119,24 +133,30 @@ def train(work):
         return output
 
     expected = verify(instrumented, dict(env, LLVM_PROFILE_FILE=str(raw)))
-    subprocess.run([profdata, "merge", "-o", counts, raw], check=True)
-    optimized = native_link(work, tool, cc, runtime, counts, training=False)
+    merge_env = dict(os.environ, LD_LIBRARY_PATH=str(tool / "lib")) if tune_runtime else None
+    subprocess.run([profdata, "merge", "-o", counts, raw], env=merge_env, check=True)
+    optimized = native_link(work, tool, cc, runtime, counts, training=False, tune_runtime=tune_runtime)
     if verify(optimized, env) != expected or build_stamp() != stamp:
         raise RuntimeError("the build or training verdict changed during optimization")
     # Publish only the tested executable. A new Lake executable selects the portable build
     # until that exact build has been optimized. A running cache worker observes the change.
-    (work / "source").write_text(stamp)
+    (work / "source").write_text(stamp + (RUNTIME_MARKER if tune_runtime else ""))
     optimized.replace(TUNED)
     (work / "source").replace(STAMP)
 
 
 def main():
-    if sys.argv[1:] == ["--build-profile"]:
+    if sys.argv[1:] in (["--build-profile"], ["--build-runtime-profile"]):
         with (BIN / "window-check-pgo.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            if selected_checker() != TUNED:
+            tool = Path(subprocess.check_output(["lean", "--print-prefix"], text=True).strip())
+            if sys.argv[1] == "--build-runtime-profile":
+                native_runtime.prepare(tool)
+            tune_runtime = native_runtime.KIT.is_dir() and native_runtime.compatible(tool)
+            wanted = build_stamp() + (RUNTIME_MARKER if tune_runtime else "")
+            if selected_checker() != TUNED or STAMP.read_text() != wanted:
                 with tempfile.TemporaryDirectory(dir=BIN) as tmp:
-                    train(Path(tmp))
+                    train(Path(tmp), tool, tune_runtime)
         print(selected_checker())
     elif sys.argv[1:] == ["--print-path"]:
         print(selected_checker())

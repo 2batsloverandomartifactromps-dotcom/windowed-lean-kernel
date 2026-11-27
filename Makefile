@@ -1,4 +1,4 @@
-.PHONY: all prepare check test optimized
+.PHONY: all prepare check test optimized optimized-runtime
 
 all: retention check
 
@@ -13,6 +13,9 @@ check: prepare
 
 optimized: all
 	python3 -B native_checker.py --build-profile
+
+optimized-runtime: all
+	python3 -B native_checker.py --build-runtime-profile
 
 test: all
 	python3 -B test_replay.py

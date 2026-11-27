@@ -135,7 +135,7 @@ decreasing_by
   rw [hwidth']
   omega
 
-@[inline] private def scanNumber (b : @& ByteArray) (i : USize) : Number b i :=
+@[inline] private def scanNumberScalar (b : @& ByteArray) (i : USize) : Number b i :=
   scanDigits b i i 0 0 (by decide) (by decide) (by simp) rfl (fun _ _ => rfl)
 
 private theorem get_eq_byteAt {b : ByteArray} {i : USize} (hi : i < b.usize) :
@@ -458,6 +458,175 @@ private theorem fourBytes_eq {a b c d e f g h : UInt8} :
     (hk : offset + 3 ≤ n := by decide) : UInt32 :=
   fourBytes (blockByte b p offset 0 h hn (by omega)) (blockByte b p offset 1 h hn (by omega))
     (blockByte b p offset 2 h hn (by omega)) (blockByte b p offset 3 h hn hk)
+
+@[inline] private def maxDigit (a b : UInt8) : UInt8 :=
+  if a < b then b else a
+
+private theorem maxDigit_lt (a b : UInt8) :
+    maxDigit a b < 10 ↔ a < 10 ∧ b < 10 := by
+  unfold maxDigit
+  split <;> simp only [UInt8.lt_iff_toNat_lt] at * <;> omega
+
+/-- Subtract ASCII zero from each byte. The subtraction wraps for
+bytes below zero, so all four differences fit in `0..9` exactly when
+their maximum does. -/
+@[inline] private def fourDigitBytes (a b c d : UInt8) : Bool :=
+  maxDigit (maxDigit (a - 48) (b - 48)) (maxDigit (c - 48) (d - 48)) < 10
+
+private theorem fourDigitBytes_true {a b c d : UInt8}
+    (h : fourDigitBytes a b c d = true) :
+    a - 48 < 10 ∧ b - 48 < 10 ∧ c - 48 < 10 ∧ d - 48 < 10 := by
+  simpa only [fourDigitBytes, decide_eq_true_eq, maxDigit_lt, and_assoc] using h
+
+private theorem isDigit_of_difference {c : UInt8} (h : c - 48 < 10) : isDigit c = true := by
+  simp only [isDigit, Bool.and_eq_true, decide_eq_true_eq, UInt8.le_iff_toNat_le]
+  simp only [UInt8.lt_iff_toNat_lt, UInt8.toNat_sub, Nat.reducePow] at h
+  have hc := c.toNat_lt
+  change c.toNat < 256 at hc
+  change (256 - 48 + c.toNat) % 256 < 10 at h
+  change 48 ≤ c.toNat ∧ c.toNat ≤ 57
+  omega
+
+@[inline] private def appendDigit (acc : UInt64) (c : UInt8) : UInt64 :=
+  acc * 10 + (c - 48).toUInt64
+
+@[inline] private def appendFourDigits (acc : UInt64) (a b c d : UInt8) : UInt64 :=
+  appendDigit (appendDigit (appendDigit (appendDigit acc a) b) c) d
+
+private theorem appendDigit_lt {acc : UInt64} {c : UInt8} {bound : Nat}
+    (hacc : acc.toNat < bound) (hbound : bound ≤ 10^9) (hc : c - 48 < 10) :
+    (appendDigit acc c).toNat < bound * 10 := by
+  rw [UInt8.lt_iff_toNat_lt] at hc
+  change (c - 48).toNat < 10 at hc
+  simp only [appendDigit, UInt64.toNat_add, UInt64.toNat_mul, UInt8.toNat_toUInt64,
+    UInt64.reduceToNat, Nat.reducePow]
+  omega
+
+private theorem appendFourDigits_lt {acc : UInt64} {a b c d : UInt8} {bound : Nat}
+    (hacc : acc.toNat < bound) (hbound : bound ≤ 10^6)
+    (hs : fourDigitBytes a b c d = true) :
+    (appendFourDigits acc a b c d).toNat < bound * 10000 := by
+  obtain ⟨ha, hb, hc, hd⟩ := fourDigitBytes_true hs
+  have h1 := appendDigit_lt hacc (by omega) ha
+  have h2 := appendDigit_lt h1 (by omega) hb
+  have h3 := appendDigit_lt h2 (by omega) hc
+  have h4 := appendDigit_lt h3 (by omega) hd
+  simpa only [appendFourDigits, Nat.mul_assoc, Nat.reduceMul] using h4
+
+private theorem digitBlockStep {b : ByteArray} {p : USize} {n off k : Nat}
+    (h : room b p n.toUSize = true) (hn : n < 4294967296) (hk : off + k ≤ n)
+    (hc : blockByte b p off k h hn hk - 48 < 10) :
+    skipDigits b (p + off.toUSize + k.toUSize) =
+      skipDigits b (p + off.toUSize + (k+1).toUSize) ∧
+    ∀ e acc, p + off.toUSize + k.toUSize < e →
+      readNat64 b (p + off.toUSize + k.toUSize) e acc =
+        readNat64 b (p + off.toUSize + (k+1).toUSize) e
+          (appendDigit acc (blockByte b p off k h hn hk)) := by
+  have hi := blockIndex h hn hk
+  have hd := isDigit_of_difference hc
+  change isDigit (b.uget _ (usizeInBounds b _ hi)) = true at hd
+  have hs : p + off.toUSize + k.toUSize + 1 = p + off.toUSize + (k+1).toUSize := by
+    rw [USize.add_assoc]
+    congr 1
+    exact usize_literal_add k 1
+  refine ⟨?_, ?_⟩
+  · rw [skipDigits, dite_eq_left hi, ite_eq_left hd, hs]
+  · intro e acc he
+    rw [readNat64, dite_eq_left hi, ite_eq_left he, hs]
+    rfl
+
+private theorem fourDigitBlock {b : ByteArray} {p : USize} {n off : Nat}
+    (h : room b p n.toUSize = true) (hn : n < 4294967296) (hk : off + 4 ≤ n)
+    (hs : fourDigitBytes (blockByte b p off 0 h hn (by omega))
+      (blockByte b p off 1 h hn (by omega)) (blockByte b p off 2 h hn (by omega))
+      (blockByte b p off 3 h hn (by omega)) = true) :
+    skipDigits b (p + off.toUSize) = skipDigits b (p + off.toUSize + 4) ∧
+    ∀ e acc, p + off.toUSize + 4 ≤ e →
+      readNat64 b (p + off.toUSize) e acc = readNat64 b (p + off.toUSize + 4) e
+        (appendFourDigits acc (blockByte b p off 0 h hn (by omega))
+          (blockByte b p off 1 h hn (by omega)) (blockByte b p off 2 h hn (by omega))
+          (blockByte b p off 3 h hn (by omega))) := by
+  obtain ⟨ha, hb, hc, hd⟩ := fourDigitBytes_true hs
+  obtain ⟨s0, r0⟩ := digitBlockStep h hn (k := 0) (by omega) ha
+  obtain ⟨s1, r1⟩ := digitBlockStep h hn (k := 1) (by omega) hb
+  obtain ⟨s2, r2⟩ := digitBlockStep h hn (k := 2) (by omega) hc
+  obtain ⟨s3, r3⟩ := digitBlockStep h hn (k := 3) (by omega) hd
+  simp only [Nat.reduceAdd, Nat.toUSize, usize_literal, USize.add_zero] at s0 s1 s2 s3 r0 r1 r2 r3
+  refine ⟨s0.trans (s1.trans (s2.trans s3)), ?_⟩
+  intro e acc he
+  have hx : (p + off.toUSize).toNat + (4 : USize).toNat < b.usize.toNat := by
+    rw [usize_literal_nat 4 (by decide)]
+    apply subroom (a := off)
+    · have hr := room_nat h
+      rw [show n.toUSize.toNat = n from usize_literal_nat n hn] at hr
+      omega
+    · omega
+  have hlt (k : USize) (hk : k.toNat < (4 : USize).toNat) := USize.lt_of_lt_of_le (offset_lt hx hk) he
+  have h0 := hlt 0 (by rw [usize_literal_nat 0 (by decide), usize_literal_nat 4 (by decide)]; decide)
+  have h1 := hlt 1 (by rw [usize_literal_nat 1 (by decide), usize_literal_nat 4 (by decide)]; decide)
+  have h2 := hlt 2 (by rw [usize_literal_nat 2 (by decide), usize_literal_nat 4 (by decide)]; decide)
+  have h3 := hlt 3 (by rw [usize_literal_nat 3 (by decide), usize_literal_nat 4 (by decide)]; decide)
+  simp only [Nat.toUSize, usize_literal, USize.add_zero] at h0 h1 h2 h3 ⊢
+  rw [r0 e _ h0, r1 e _ h1, r2 e _ h2, r3 e _ h3]
+  rfl
+
+/-- Scan up to two four-byte digit prefixes. The existing loop handles
+the remaining digits, including the leading-zero and width checks. -/
+@[inline] private def scanNumber (b : @& ByteArray) (i : USize) : Number b i :=
+  if h : room b i 8 = true then
+    let digit0 := blockByte b i 0 0 h
+    let digit1 := blockByte b i 0 1 h
+    let digit2 := blockByte b i 0 2 h
+    let digit3 := blockByte b i 0 3 h
+    if h4 : fourDigitBytes digit0 digit1 digit2 digit3 = true then
+      let acc := appendFourDigits 0 digit0 digit1 digit2 digit3
+      have proofs := fourDigitBlock h (by decide) (off := 0) (by decide) h4
+      have skip4 : skipDigits b i = skipDigits b (i + 4) := by
+        simpa only [Nat.toUSize, usize_literal, USize.add_zero] using proofs.1
+      have read4 (pos : USize) (hp : i + 4 ≤ pos) :
+          readNat64 b i pos 0 = readNat64 b (i + 4) pos acc := by
+        have hp' : i + (0 : Nat).toUSize + 4 ≤ pos := by
+          simpa only [Nat.toUSize, usize_literal, USize.add_zero] using hp
+        simpa only [Nat.toUSize, usize_literal, USize.add_zero] using proofs.2 pos 0 hp'
+      have hr := room_nat h
+      have hacc : acc.toNat < 10^4 :=
+        appendFourDigits_lt (bound := 1) (by decide) (by decide) h4
+      let digit4 := blockByte b i 4 0 h
+      let digit5 := blockByte b i 4 1 h
+      let digit6 := blockByte b i 4 2 h
+      let digit7 := blockByte b i 4 3 h
+      if h8 : fourDigitBytes digit4 digit5 digit6 digit7 = true then
+        have ⟨skip8, read8⟩ := fourDigitBlock h (by decide) (off := 4) (by decide) h8
+        have hskip8 : skipDigits b (i + 4) = skipDigits b (i + 8) := by
+          simpa only [Nat.toUSize, usize_literal, USize.add_assoc, usize_literal_add 4 4] using skip8
+        scanDigits b i (i + 8) (appendFourDigits acc digit4 digit5 digit6 digit7) 8 (by decide)
+          (appendFourDigits_lt (bound := 10^4) hacc (by decide) h8)
+          (by rw [offset_nat hr, usize_literal_nat 8 (by decide)]; rfl)
+          (skip4.trans hskip8)
+          (by
+            intro pos hp
+            have hp8 : i + 4 + 4 ≤ pos := by
+              simpa only [USize.add_assoc, usize_literal_add 4 4] using hp
+            have hp4 : i + 4 ≤ pos := USize.le_trans (USize.le_of_lt
+              (offset_lt (a := 4) hr (by
+                rw [usize_literal_nat 4 (by decide), usize_literal_nat 8 (by decide)]
+                decide))) hp
+            rw [read4 pos hp4]
+            simpa only [Nat.toUSize, usize_literal, USize.add_assoc, usize_literal_add 4 4] using
+              read8 pos acc hp8)
+      else
+        scanDigits b i (i + 4) acc 4 (by decide) hacc
+          (by
+            have hr4 : i.toNat + (4 : USize).toNat < b.usize.toNat := by
+              rw [usize_literal_nat 8 (by decide)] at hr
+              rw [usize_literal_nat 4 (by decide)]
+              omega
+            rw [offset_nat hr4, usize_literal_nat 4 (by decide)]
+            rfl)
+          skip4
+          (fun pos hp => read4 pos hp)
+    else scanNumberScalar b i
+  else scanNumberScalar b i
 
 @[inline] private def appStart (b : @& ByteArray) (p : USize) (h : room b p 14 = true) : Bool :=
   -- {"app":{"arg":
