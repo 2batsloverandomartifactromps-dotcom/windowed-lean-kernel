@@ -88,7 +88,7 @@ private inductive Number (b : ByteArray) (start : USize)
       (advances : start < next) (end_eq : numEnd b start = next)
       (value_eq : readNatAt b start next = value)
 
-private def scanNumber (b : @& ByteArray) (i : USize) : Number b i :=
+@[inline] private def scanNumber (b : @& ByteArray) (i : USize) : Number b i :=
   match scanDigits b i 0 18 i 0 18 (by omega)
       (by rw [Nat.sub_self, Nat.zero_add]; decide) rfl (fun _ _ => rfl) with
   | .long => .fallback
@@ -178,6 +178,8 @@ private theorem usize_literal_add (n m : Nat) :
 
 private theorem usize_literal_nat (n : Nat) (h : n < 4294967296) :
     (OfNat.ofNat n : USize).toNat = n := USize.toNat_ofNat_of_lt_32 h
+
+private theorem usize_literal (n : Nat) : USize.ofNat n = OfNat.ofNat n := rfl
 
 private structure ExactKey (b : ByteArray) (p q v : USize) (kind : Key) : Prop where
   quote : byteAt b p = 34
@@ -362,26 +364,62 @@ private theorem subroom {b : ByteArray} {p : USize} {a d : Nat}
   rw [offset_nat h, usize_literal_nat a ha]
   omega
 
-@[inline] private def appStart (b : @& ByteArray) (p : USize) : Bool :=
-  byteAt b (p + 2) == 97 &&
-  byteAt b p == 123 && lit6 b (p + 1) 34 97 112 112 34 58 &&
-  byteAt b (p + 7) == 123 && lit6 b (p + 8) 34 97 114 103 34 58
+private theorem blockIndex {b : ByteArray} {p : USize} {n offset k : Nat}
+    (h : room b p n.toUSize = true) (hn : n < 4294967296) (hk : offset + k ≤ n) :
+    p + offset.toUSize + k.toUSize < b.usize := by
+  have hr := room_nat h
+  rw [show n.toUSize.toNat = n from usize_literal_nat n hn] at hr
+  rw [USize.add_assoc, show offset.toUSize + k.toUSize = (offset + k).toUSize from
+    usize_literal_add offset k, USize.lt_iff_toNat_lt]
+  have hnat : (offset+k).toUSize.toNat = offset+k := usize_literal_nat _ (by omega)
+  have hfit : p.toNat + (offset+k).toUSize.toNat < b.usize.toNat := by omega
+  rw [offset_nat hfit]
+  exact hfit
 
-@[inline] private def appFn (b : @& ByteArray) (p : USize) : Bool :=
-  byteAt b p == 44 && lit5 b (p + 1) 34 102 110 34 58
+@[inline] private def blockByte (b : @& ByteArray) (p : USize) (offset k : Nat) {n : Nat}
+    (h : room b p n.toUSize = true) (hn : n < 4294967296) (hk : offset + k ≤ n) : UInt8 :=
+  b.uget (p + offset.toUSize + k.toUSize) (usizeInBounds b _ (blockIndex h hn hk))
 
-@[inline] private def appId (b : @& ByteArray) (p : USize) : Bool :=
-  lit2 b p 125 44 && lit5 b (p + 2) 34 105 101 34 58
+private theorem blockByte_eq (b : ByteArray) (p : USize) (offset k : Nat) {n : Nat}
+    (h : room b p n.toUSize = true) (hn : n < 4294967296) (hk : offset + k ≤ n) :
+    blockByte b p offset k h hn hk = byteAt b (p + offset.toUSize + k.toUSize) :=
+  get_eq_byteAt (blockIndex h hn hk)
+
+@[inline] private def appStart (b : @& ByteArray) (p : USize) (h : room b p 14 = true) : Bool :=
+  let byte := fun (offset k : Nat) (hk : offset + k ≤ 14) =>
+    blockByte b p offset k h (by decide) hk
+  byte 1 1 (by decide) == 97 &&
+  byte 0 0 (by decide) == 123 &&
+    (byte 1 0 (by decide) == 34 && byte 1 2 (by decide) == 112 &&
+     byte 1 3 (by decide) == 112 && byte 1 4 (by decide) == 34 && byte 1 5 (by decide) == 58) &&
+  byte 7 0 (by decide) == 123 &&
+    (byte 8 0 (by decide) == 34 && byte 8 1 (by decide) == 97 && byte 8 2 (by decide) == 114 &&
+     byte 8 3 (by decide) == 103 && byte 8 4 (by decide) == 34 && byte 8 5 (by decide) == 58)
+
+@[inline] private def appFn (b : @& ByteArray) (p : USize) (h : room b p 6 = true) : Bool :=
+  let byte := fun (offset k : Nat) (hk : offset + k ≤ 6) =>
+    blockByte b p offset k h (by decide) hk
+  byte 0 0 (by decide) == 44 &&
+    (byte 1 0 (by decide) == 34 && byte 1 1 (by decide) == 102 && byte 1 2 (by decide) == 110 &&
+     byte 1 3 (by decide) == 34 && byte 1 4 (by decide) == 58)
+
+@[inline] private def appId (b : @& ByteArray) (p : USize) (h : room b p 7 = true) : Bool :=
+  let byte := fun (offset k : Nat) (hk : offset + k ≤ 7) =>
+    blockByte b p offset k h (by decide) hk
+  (byte 0 0 (by decide) == 125 && byte 0 1 (by decide) == 44) &&
+    (byte 2 0 (by decide) == 34 && byte 2 1 (by decide) == 105 && byte 2 2 (by decide) == 101 &&
+     byte 2 3 (by decide) == 34 && byte 2 4 (by decide) == 58)
 
 private theorem appStart_sound {b : ByteArray} {p e : USize}
-    (hbytes : appStart b p = true) (hroom : room b p 14 = true)
+    (hroom : room b p 14 = true) (hbytes : appStart b p hroom = true)
     (ha : p + 14 < e) (he : numEnd b (p + 14) = e) :
     byteAt b p = 123 ∧ byteAt b (p + 7) = 123 ∧
       ExactKey b (p + 1) (p + 1 + 4) (p + 7) .kApp ∧
       ExactKey b (p + 8) (p + 8 + 4) (p + 14) .kArg := by
-  simp only [appStart, lit6, Bool.and_eq_true, beq_iff_eq] at hbytes
-  obtain ⟨⟨⟨⟨_, h0⟩, hApp⟩, h7⟩, hArg⟩ := hbytes
-  obtain ⟨⟨⟨⟨⟨hq, h1⟩, h2⟩, h3⟩, hq'⟩, hc⟩ := hApp
+  simp only [appStart, blockByte_eq, Nat.toUSize, usize_literal,
+    USize.add_zero, Bool.and_eq_true, beq_iff_eq] at hbytes
+  obtain ⟨⟨⟨⟨h1, h0⟩, hApp⟩, h7⟩, hArg⟩ := hbytes
+  obtain ⟨⟨⟨⟨hq, h2⟩, h3⟩, hq'⟩, hc⟩ := hApp
   obtain ⟨⟨⟨⟨⟨hq2, h1'⟩, h2'⟩, h3'⟩, hq2'⟩, hc2⟩ := hArg
   have hr := room_nat hroom
   rw [usize_literal_nat 14 (by decide)] at hr
@@ -406,10 +444,11 @@ private theorem appStart_sound {b : ByteArray} {p e : USize}
     exact hk
 
 private theorem appFn_sound {b : ByteArray} {p e : USize}
-    (hbytes : appFn b p = true) (hroom : room b p 6 = true)
+    (hroom : room b p 6 = true) (hbytes : appFn b p hroom = true)
     (ha : p + 6 < e) (he : numEnd b (p + 6) = e) :
     byteAt b p = 44 ∧ ExactKey b (p + 1) (p + 1 + 3) (p + 6) .kFn := by
-  simp only [appFn, lit5, Bool.and_eq_true, beq_iff_eq] at hbytes
+  simp only [appFn, blockByte_eq, Nat.toUSize, usize_literal,
+    USize.add_zero, Bool.and_eq_true, beq_iff_eq] at hbytes
   obtain ⟨hc, hFn⟩ := hbytes
   obtain ⟨⟨⟨⟨hq, h1⟩, h2⟩, hq'⟩, hcolon⟩ := hFn
   have hr := room_nat hroom
@@ -425,11 +464,12 @@ private theorem appFn_sound {b : ByteArray} {p e : USize}
   exact ⟨hc, hk⟩
 
 private theorem appId_sound {b : ByteArray} {p e : USize}
-    (hbytes : appId b p = true) (hroom : room b p 7 = true)
+    (hroom : room b p 7 = true) (hbytes : appId b p hroom = true)
     (ha : p + 7 < e) (he : numEnd b (p + 7) = e) :
     byteAt b p = 125 ∧ byteAt b (p + 1) = 44 ∧
       ExactKey b (p + 2) (p + 2 + 3) (p + 7) .kIe := by
-  simp only [appId, lit2, lit5, Bool.and_eq_true, beq_iff_eq] at hbytes
+  simp only [appId, blockByte_eq, Nat.toUSize, usize_literal,
+    USize.add_zero, Bool.and_eq_true, beq_iff_eq] at hbytes
   obtain ⟨⟨hclose, hc⟩, hId⟩ := hbytes
   obtain ⟨⟨⟨⟨hq, h1⟩, h2⟩, hq'⟩, hcolon⟩ := hId
   have hr := room_nat hroom
@@ -445,17 +485,17 @@ private theorem appId_sound {b : ByteArray} {p e : USize}
   exact ⟨hclose, hc, hk⟩
 
 private theorem canonicalApp_sound {b : ByteArray} {p a f e : USize} {arg fn id : Nat}
-    (hstart : appStart b p = true) (hrStart : room b p 14 = true)
+    (hrStart : room b p 14 = true) (hstart : appStart b p hrStart = true)
     (ha : p + 14 < a) (hea : numEnd b (p + 14) = a) (hva : readNatAt b (p + 14) a = arg)
-    (hfn : appFn b a = true) (hrFn : room b a 6 = true)
+    (hrFn : room b a 6 = true) (hfn : appFn b a hrFn = true)
     (hf : a + 6 < f) (hef : numEnd b (a + 6) = f) (hvf : readNatAt b (a + 6) f = fn)
-    (hid : appId b f = true) (hrId : room b f 7 = true)
+    (hrId : room b f 7 = true) (hid : appId b f hrId = true)
     (hi : f + 7 < e) (hei : numEnd b (f + 7) = e) (hvi : readNatAt b (f + 7) e = id)
     (hend : lit2 b e 125 10 = true) :
     scanLineFwd b p = .ok (.expr id (.app fn arg)) (e + 1 + 1) := by
-  obtain ⟨hopen, happ, appKey, argKey⟩ := appStart_sound hstart hrStart ha hea
-  obtain ⟨hcomma, fnKey⟩ := appFn_sound hfn hrFn hf hef
-  obtain ⟨hclose, hcomma', idKey⟩ := appId_sound hid hrId hi hei
+  obtain ⟨hopen, happ, appKey, argKey⟩ := appStart_sound hrStart hstart ha hea
+  obtain ⟨hcomma, fnKey⟩ := appFn_sound hrFn hfn hf hef
+  obtain ⟨hclose, hcomma', idKey⟩ := appId_sound hrId hid hi hei
   obtain ⟨he, hn⟩ := (show byteAt b e = 125 ∧ byteAt b (e + 1) = 10 by
     simpa only [lit2, Bool.and_eq_true, beq_iff_eq] using hend)
   have happScan : scanAppExpr b (p + 7) = .ok (.app fn arg) (f + 1) := by
@@ -488,15 +528,18 @@ inductive CanonicalApp (b : ByteArray) (start : USize) where
       (sound : scanLineFwd b start = .ok (.expr id (.app fn arg)) next)
 
 def scanCanonicalApp (b : @& ByteArray) (p : USize) : CanonicalApp b p := Id.run do
-  if hs : appStart b p = true ∧ room b p 14 = true then
-    let .found arg a ha hea hva := scanNumber b (p + 14) | return .fallback
-    if hn : appFn b a = true ∧ room b a 6 = true then
-      let .found fn f hf hef hvf := scanNumber b (a + 6) | return .fallback
-      if hd : appId b f = true ∧ room b f 7 = true then
-        let .found id e hi hei hvi := scanNumber b (f + 7) | return .fallback
-        if he : lit2 b e 125 10 = true then
-          return .found id fn arg (e + 1 + 1)
-            (canonicalApp_sound hs.1 hs.2 ha hea hva hn.1 hn.2 hf hef hvf hd.1 hd.2 hi hei hvi he)
+  if rs : room b p 14 = true then
+    if hs : appStart b p rs = true then
+      let .found arg a ha hea hva := scanNumber b (p + 14) | return .fallback
+      if rn : room b a 6 = true then
+        if hn : appFn b a rn = true then
+          let .found fn f hf hef hvf := scanNumber b (a + 6) | return .fallback
+          if rd : room b f 7 = true then
+            if hd : appId b f rd = true then
+              let .found id e hi hei hvi := scanNumber b (f + 7) | return .fallback
+              if he : lit2 b e 125 10 = true then
+                return .found id fn arg (e + 1 + 1)
+                  (canonicalApp_sound rs hs ha hea hva rn hn hf hef hvf rd hd hi hei hvi he)
   return .fallback
 
 end WindowKernel
