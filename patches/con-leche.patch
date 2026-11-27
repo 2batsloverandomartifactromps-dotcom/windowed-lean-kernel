@@ -217,7 +217,7 @@ index 758160738f63a77a2306df7d6cafb477aee462c5..bda0c3786b84477a0ec743d99283283b
    Squash.lift (beqGoX ⟨.empty, rfl⟩ a b) fun r => decidable_of_iff _ r.2
  
 diff --git a/ConLeche/Kernel/FEnv.lean b/ConLeche/Kernel/FEnv.lean
-index 95829254a4ad46dad6af0f2b1d745a5064afaf7e..367eb104eee750b94ebd01488edfb4dc3acb10cf 100644
+index 95829254a4ad46dad6af0f2b1d745a5064afaf7e..870cb555cb9719d1243de035023fac8d93b17538 100644
 --- a/ConLeche/Kernel/FEnv.lean
 +++ b/ConLeche/Kernel/FEnv.lean
 @@ -2,6 +2,9 @@ module
@@ -230,7 +230,7 @@ index 95829254a4ad46dad6af0f2b1d745a5064afaf7e..367eb104eee750b94ebd01488edfb4dc
  
  @[expose] public section
  
-@@ -51,6 +54,73 @@ def FBase.findTable? (b : @& FBase) (T : Name) : Option ProjTable :=
+@@ -51,6 +54,106 @@ def FBase.findTable? (b : @& FBase) (T : Name) : Option ProjTable :=
    | some (r, t) => if r < b.belowRec then some t else none
    | none => none
  
@@ -269,6 +269,31 @@ index 95829254a4ad46dad6af0f2b1d745a5064afaf7e..367eb104eee750b94ebd01488edfb4dc
 +  rw [findBelow, findBelowIn_eq]
 +  rfl
 +
++def containsBelowIn (n : @& Name) (below : @& Nat) :
++    (@& AssocList Name (fun _ => Nat × β)) → Bool
++  | .nil => false
++  | .cons k p rest =>
++    if k == n then decide (p.1 < below) else containsBelowIn n below rest
++
++theorem containsBelowIn_eq (n : Name) (below : Nat)
++    (es : AssocList Name (fun _ => Nat × β)) :
++    containsBelowIn n below es = (findBelowIn n below es).isSome := by
++  induction es with
++  | nil => rfl
++  | cons k p rest ih =>
++    by_cases h : (k == n) = true
++    · by_cases hv : p.1 < below <;> simp [containsBelowIn, findBelowIn, h, hv]
++    · simp [containsBelowIn, findBelowIn, h, ih]
++
++@[inline] def containsBelow (m : @& Std.HashMap Name (Nat × β)) (n : @& Name) (below : @& Nat) : Bool :=
++  let raw := m.inner.1
++  let idx := mkIdx raw.buckets.size m.inner.2.size_buckets_pos (hash n)
++  containsBelowIn n below raw.buckets[idx.1]
++
++theorem containsBelow_eq (m : Std.HashMap Name (Nat × β)) (n : Name) (below : Nat) :
++    containsBelow m n below = (findBelow m n below).isSome := by
++  exact containsBelowIn_eq _ _ _
++
 +end FusedLookup
 +
 +open FusedLookup in
@@ -301,9 +326,54 @@ index 95829254a4ad46dad6af0f2b1d745a5064afaf7e..367eb104eee750b94ebd01488edfb4dc
 +  funext b n
 +  exact (FBase.findTableFused_eq b n).symm
 +
++/-- Whether a constant is visible below the frozen layer's bound. -/
++def FBase.contains (b : @& FBase) (n : @& Name) : Bool :=
++  FusedLookup.containsBelow b.idx n b.below
++
++theorem FBase.contains_eq (b : FBase) (n : Name) :
++    b.contains n = (b.find? n).isSome := by
++  rw [FBase.contains, FusedLookup.containsBelow_eq, ← FBase.findFused?, FBase.findFused_eq]
++
  /-- The names a `Nat` literal's expansion needs. -/
  def natLitNames : List Name := [natName, natZeroName, natSuccName]
  
+@@ -282,6 +385,36 @@ the compiler take it owned, reference-count traffic on every lookup. -/
+ def find? (fe : @& FEnv) (n : Name) : Option ConstantInfo :=
+   findIn fe.idx fe.base fe.ovl n
+ 
++/-- A constant's presence with the same overlay and visibility rules as
++`find?`. The frozen lookup reads the counter without returning the value. -/
++@[inline] def contains (fe : @& FEnv) (n : @& Name) : Bool :=
++  (fe.ovl.any fun ci => ci.name == n) ||
++    ((!fe.idx.isEmpty && fe.idx.contains n) || fe.base.contains n)
++
++theorem contains_eq (fe : FEnv) (n : Name) :
++    fe.contains n = (fe.find? n).isSome := by
++  have hlook : ((!fe.idx.isEmpty && fe.idx.contains n) || fe.base.contains n) =
++      (lookupIn fe.idx fe.base n).isSome := by
++    simp only [lookupIn, FBase.contains_eq, Std.HashMap.contains_eq_isSome_getElem?]
++    cases fe.idx.isEmpty <;> simp only [Bool.not_true, Bool.not_false, Bool.false_and,
++      Bool.true_and, Bool.false_or, Bool.false_eq_true, ite_false, ite_true]
++    cases hentry : fe.idx[n]? <;> rfl
++  have hoverlay (cs : List ConstantInfo) :
++      ((cs.any fun ci => ci.name == n) || (lookupIn fe.idx fe.base n).isSome) =
++        (match cs.find? (fun ci : ConstantInfo => ci.name == n) with
++          | some ci => some ci
++          | none => lookupIn fe.idx fe.base n).isSome := by
++    induction cs with
++    | nil => rfl
++    | cons c cs ih =>
++      by_cases he : (c.name == n) = true
++      · simp [he]
++      · simp [he, ih]
++  unfold FEnv.contains
++  rw [hlook, hoverlay]
++  unfold FEnv.find? findIn
++  cases fe.ovl <;> rfl
++
+ /-- The `Nat`-literal flag is a function of the lookups. -/
+ theorem natLit_congr {fe₁ fe₂ : FEnv} (h : fe₁.find? = fe₂.find?) : fe₁.natLit = fe₂.natLit := by
+   rw [fe₁.natLit_eq, fe₂.natLit_eq]
 diff --git a/ConLeche/Verify/Cached/OpsC.lean b/ConLeche/Verify/Cached/OpsC.lean
 index f912d05cd3bc0c848b61ea6166c08e58985bc04b..41f4c332a84166fe4f2ac936d1ce9ef0089e1bd5 100644
 --- a/ConLeche/Verify/Cached/OpsC.lean
