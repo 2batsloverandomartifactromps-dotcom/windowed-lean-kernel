@@ -191,10 +191,26 @@ index 681c2fc3adf3fe5713a7c81621f5958f274763e3..53e98c7cc88a9340c5aead32cb68e158
 +
  end ConLeche.Cached
 diff --git a/ConLeche/Kernel/Expr.lean b/ConLeche/Kernel/Expr.lean
-index 758160738f63a77a2306df7d6cafb477aee462c5..bda0c3786b84477a0ec743d99283283b148749e2 100644
+index 758160738f63a77a2306df7d6cafb477aee462c5..b29f6388271f8548a9f9902f9ca6869f0e963578 100644
 --- a/ConLeche/Kernel/Expr.lean
 +++ b/ConLeche/Kernel/Expr.lean
-@@ -977,23 +977,21 @@ replace.  Code outside the equality uses `ptrDec`. -/
+@@ -819,6 +819,15 @@ majority of the nodes of a real term. -/
+   | .fvar .. | .app .. | .lam .. | .forallE .. | .letE .. | .proj .. => true
+   | _ => false
+ 
++/-- A bottom-level compound has at most three leaf comparisons. Its shared
++compound parents still use the memo to bound repeated visits in a DAG. -/
++@[inline] def beqHasCompoundChild (e : @& Expr) : Bool :=
++  match e with
++  | .app f a | .lam f a | .forallE f a => beqRecursive f || beqRecursive a
++  | .letE t v b => beqRecursive t || beqRecursive v || beqRecursive b
++  | .proj _ _ a | .fvar _ a => beqRecursive a
++  | _ => false
++
+ /-- Is the expression an application?  The spine test of `beqGoX`. -/
+ @[inline] def beqIsApp : Expr → Bool
+   | .app .. => true
+@@ -977,23 +986,21 @@ replace.  Code outside the equality uses `ptrDec`. -/
  @[inline] def ptrDecStruct (a b : Expr) : Decidable (a = b) :=
    ConLeche.ptrDecEq withPtrEq ConLeche.withPtrEq_eq a b (fun _ => decEq a b)
  
@@ -226,7 +242,20 @@ index 758160738f63a77a2306df7d6cafb477aee462c5..bda0c3786b84477a0ec743d99283283b
  /-! ### The memo discipline: memoise only what is shared (task #319)
  
  The memo is the substitution walks' (`ConLeche/Cached/ExprOpsC.lean`,
-@@ -1029,27 +1027,16 @@ per-node result is the state object itself, so the descent allocates
+@@ -1012,10 +1019,8 @@ are borrowed already.
+ 
+ The child step `enterBeq` plays `enter*P`'s part: the pointer test,
+ the computed-word test, the leaf test, then the two exclusivity
+-reads.  There is NO cutoff — the node budget that used to keep the
+-table away from small comparisons was the tree's second heuristic
+-cutoff after the walks' and went with it (task #319) — so the table
+-appears at the first shared/shared pair proved equal, the root pair
++reads and the immediate-child test. Memo entries start with deeper
++shared pairs, without a comparison-wide budget. The root pair
+ is never asked (it reaches `beqGoX` past `beqMemo`'s pointer and word
+ tests and cannot recur), and nothing bounds the table but the
+ comparison's own end.  The entries are `EqPair`s (the pair, its two
+@@ -1029,27 +1034,16 @@ per-node result is the state object itself, so the descent allocates
  only the memo's entries, as official's `apply` returning a `bool`
  (task #574).  `beqMemo_eq` is three lines, as it always was.
  
@@ -261,7 +290,7 @@ index 758160738f63a77a2306df7d6cafb477aee462c5..bda0c3786b84477a0ec743d99283283b
    | table (m : BeqMap)
  
  /-- Is the comparison still going (no unequal pair found)? -/
-@@ -1057,15 +1044,20 @@ inductive BeqSt where
+@@ -1057,15 +1051,20 @@ inductive BeqSt where
    | .fail => false
    | _ => true
  
@@ -290,7 +319,7 @@ index 758160738f63a77a2306df7d6cafb477aee462c5..bda0c3786b84477a0ec743d99283283b
    cases st <;> rfl
  
  /-- The write-back of a proved-equal pair at its addresses: the entry
-@@ -1076,7 +1068,7 @@ own parameters owned (the compiler keeps a self tail call by owning
+@@ -1076,7 +1075,7 @@ own parameters owned (the compiler keeps a self tail call by owning
  the parameter an owned argument is passed to). -/
  @[noinline] def BeqSt.recordEq (st : BeqSt) (a b : @& Expr) (pa pb : USize) (h : a = b) :
      BeqSt :=
@@ -299,7 +328,26 @@ index 758160738f63a77a2306df7d6cafb477aee462c5..bda0c3786b84477a0ec743d99283283b
  
  /-- A state the descent may enter a node with: one that is not `fail`.
  A subtype, so the proof is erased and the descent's parameter is the
-@@ -1133,6 +1125,10 @@ the references inside the terms (the requirement stated in
+@@ -1113,10 +1112,10 @@ moved along an equivalence of the two equalities (erased). -/
+   Squash.lift r fun r => Quot.mk _ ⟨r.1, r.2.trans e⟩
+ 
+ /-- The child step of `beqGoX`: pointer identity, the computed word,
+-the leaf test, then the exclusivity of each side — an exclusive side
+-means the pair cannot recur and the descent runs with the memo
+-untouched; a shared/shared pair is probed, and recorded on a completed
+-`true`.  The terms are borrowed, so the counts read are the counts of
++the leaf test, then the exclusivity of each side. A shared/shared pair
++whose children include a compound is probed and recorded on a completed
++`true`. Other pairs descend with the memo untouched. The terms are
++borrowed, so the counts read are the counts of
+ the references inside the terms (the requirement stated in
+ `ConLeche/Cached/ExprOpsC.lean`; the check is the IR audit). -/
+ @[inline] def enterBeq (st : BeqOk) (a b : @& Expr)
+@@ -1130,9 +1129,14 @@ the references inside the terms (the requirement stated in
+     if ea then rec st
+     else withExcl b fun eb =>
+     if eb then rec st
++    else if !beqHasCompoundChild a then rec st
      else
        let hit : { h : Bool // h = true → a = b } :=
          match st.1 with
@@ -310,7 +358,7 @@ index 758160738f63a77a2306df7d6cafb477aee462c5..bda0c3786b84477a0ec743d99283283b
          | .table m => probeHit m (beqKey pa pb) pa pb a b
          | _ => ⟨false, fun h => Bool.noConfusion h⟩
        if hh : hit.1 then .yes st (hit.2 hh)
-@@ -1264,8 +1260,7 @@ def beqGoX (st : BeqOk) (a b : @& Expr) : BeqOutX a b :=
+@@ -1264,8 +1268,7 @@ def beqGoX (st : BeqOk) (a b : @& Expr) : BeqOutX a b :=
      .no (fun e => Expr.noConfusion e)
  termination_by structural a
  
