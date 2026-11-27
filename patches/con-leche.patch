@@ -22,6 +22,70 @@ index e206df5542bafbe728c82539b4ab50b45eae68a2..c8e59c70bc06d7dfe6bdbddddeededed
    resTerm (instLevelParamsXP ks us none e hcut)
  
  /-! ## Constant substitution (task #497)
+diff --git a/ConLeche/Cached/StreamIndex.lean b/ConLeche/Cached/StreamIndex.lean
+index 681c2fc3adf3fe5713a7c81621f5958f274763e3..53e98c7cc88a9340c5aead32cb68e158847d75e8 100644
+--- a/ConLeche/Cached/StreamIndex.lean
++++ b/ConLeche/Cached/StreamIndex.lean
+@@ -102,4 +102,59 @@ def recordJob (mode : CheckMode) (pins : List NatOpPinSet) (maxNatSize : Nat) (J
+     | .error e => .error e
+   else .error (.invalid "`And` must be the standard `And`")
+ 
++def checkThmJobC (mode : CheckMode) (fe : FEnv) (cv : ConstantVal) (value : Expr) : CheckCM Unit := do
++  checkConstantValC mode fe cv
++  let _ ← checkThmValCI mode fe cv value
++  let pd := Declaration.thmDecl cv value
++  unless basisNamesOk pd do throw (basisNamesError pd)
++
++def runRecordJob (maxNatSize : Nat) (check : CheckCM α) : Except CheckError Unit :=
++  match check { maxNatSize := maxNatSize } with
++  | .ok _ => .ok ()
++  | .error e => .error e
++
++def thmRecordJob (mode : CheckMode) (maxNatSize : Nat) (F : FrozenIndex)
++    (k : Nat) (cv : ConstantVal) (value : Expr) : Except CheckError Unit :=
++  if andPinOk (.thmDecl cv value) then
++    runRecordJob maxNatSize (checkThmJobC mode (F.view k) cv value)
++  else .error (.invalid "`And` must be the standard `And`")
++
++private theorem noInstall_thm (mode : CheckMode) (pins : List NatOpPinSet) (maxNatSize : Nat)
++    (F : FrozenIndex) (k : Nat) (cv : ConstantVal) (value : Expr) :
++    recordJob mode pins maxNatSize none F k (.thmDecl cv value) =
++      thmRecordJob mode maxNatSize F k cv value := by
++  have hflush : flushC { maxNatSize := maxNatSize } = .ok ((), { maxNatSize := maxNatSize }) := rfl
++  unfold recordJob thmRecordJob
++  split
++  · simp only [checkRecordC, checkDeclStepC, checkDeclC, checkDeclKindC, checkThmJobC,
++      runRecordJob, StateT.bind, bind, StateT.pure, pure, Except.bind, Except.pure, hflush]
++    cases checkConstantValC mode (F.view k) cv false false false { maxNatSize := maxNatSize } with
++    | error => rfl
++    | ok v =>
++      simp only []
++      cases checkThmValCI mode (F.view k) cv value v.2 with
++      | error => rfl
++      | ok w =>
++        by_cases hb : basisNamesOk (.thmDecl cv value) = true
++        · simp only [hb, ite_true]
++          rfl
++        · simp only [hb]
++          rfl
++  · rfl
++
++/-- A theorem job with no solution checks its declaration and its proof.
++The resulting environment is immediately discarded by the job, so this
++entry point leaves it in place. -/
++def recordJobNoInstall (mode : CheckMode) (pins : List NatOpPinSet) (maxNatSize : Nat)
++    (J : Option Solution) (F : FrozenIndex) (k : Nat) (pd : Declaration) :
++    Except CheckError Unit :=
++  match J, pd with
++  | none, .thmDecl cv value => thmRecordJob mode maxNatSize F k cv value
++  | _, _ => recordJob mode pins maxNatSize J F k pd
++
++@[csimp] theorem recordJob_eq_noInstall : @recordJob = @recordJobNoInstall := by
++  funext mode pins maxNatSize J F k pd
++  cases J <;> cases pd <;>
++    first | exact noInstall_thm mode pins maxNatSize F k _ _ | rfl
++
+ end ConLeche.Cached
 diff --git a/ConLeche/Kernel/Expr.lean b/ConLeche/Kernel/Expr.lean
 index 758160738f63a77a2306df7d6cafb477aee462c5..bda0c3786b84477a0ec743d99283283b148749e2 100644
 --- a/ConLeche/Kernel/Expr.lean
@@ -151,6 +215,94 @@ index 758160738f63a77a2306df7d6cafb477aee462c5..bda0c3786b84477a0ec743d99283283b
 +/-- The descent's decision, from an empty memo. -/
  def beqDec (a b : Expr) : Decidable (a = b) :=
    Squash.lift (beqGoX ⟨.empty, rfl⟩ a b) fun r => decidable_of_iff _ r.2
+ 
+diff --git a/ConLeche/Kernel/FEnv.lean b/ConLeche/Kernel/FEnv.lean
+index 95829254a4ad46dad6af0f2b1d745a5064afaf7e..367eb104eee750b94ebd01488edfb4dc3acb10cf 100644
+--- a/ConLeche/Kernel/FEnv.lean
++++ b/ConLeche/Kernel/FEnv.lean
+@@ -2,6 +2,9 @@ module
+ 
+ public import ConLeche.Kernel.Core
+ import Std.Data.HashMap.Lemmas
++import all Std.Data.DHashMap.Basic
++import all Std.Data.DHashMap.Internal.Defs
++import all Std.Data.DHashMap.Internal.AssocList.Basic
+ 
+ @[expose] public section
+ 
+@@ -51,6 +54,73 @@ def FBase.findTable? (b : @& FBase) (T : Name) : Option ProjTable :=
+   | some (r, t) => if r < b.belowRec then some t else none
+   | none => none
+ 
++namespace FusedLookup
++
++open Std.DHashMap.Internal
++
++def findBelowIn (n : @& Name) (below : @& Nat) :
++    (@& AssocList Name (fun _ => Nat × β)) → Option β
++  | .nil => none
++  | .cons k p rest =>
++    if k == n then
++      if p.1 < below then some p.2 else none
++    else findBelowIn n below rest
++
++private theorem findBelowIn_eq (n : Name) (below : Nat)
++    (es : AssocList Name (fun _ => Nat × β)) :
++    findBelowIn n below es = ((es.get? n).bind fun p =>
++      if p.1 < below then some p.2 else none) := by
++  induction es with
++  | nil => rfl
++  | cons k p rest ih =>
++    by_cases h : (k == n) = true
++    · simp [findBelowIn, AssocList.get?, h]
++    · simp [findBelowIn, AssocList.get?, h, ih]
++
++/-- Look up a visible entry without taking ownership of its stored counter/value pair. -/
++@[inline] def findBelow (m : @& Std.HashMap Name (Nat × β)) (n : @& Name) (below : @& Nat) : Option β :=
++  let raw := m.inner.1
++  let idx := mkIdx raw.buckets.size m.inner.2.size_buckets_pos (hash n)
++  findBelowIn n below raw.buckets[idx.1]
++
++theorem findBelow_eq (m : Std.HashMap Name (Nat × β)) (n : Name) (below : Nat) :
++    findBelow m n below = (m[n]?.bind fun p =>
++      if p.1 < below then some p.2 else none) := by
++  rw [findBelow, findBelowIn_eq]
++  rfl
++
++end FusedLookup
++
++open FusedLookup in
++def FBase.findFused? (b : @& FBase) (n : @& Name) : Option ConstantInfo :=
++  findBelow b.idx n b.below
++
++open FusedLookup in
++theorem FBase.findFused_eq (b : FBase) (n : Name) : b.findFused? n = b.find? n := by
++  rw [FBase.findFused?, findBelow_eq, FBase.find?]
++  cases h : b.idx[n]? with
++  | none => rfl
++  | some p => cases p; rfl
++
++open FusedLookup in
++def FBase.findTableFused? (b : @& FBase) (n : @& Name) : Option ProjTable :=
++  findBelow b.tbls n b.belowRec
++
++open FusedLookup in
++theorem FBase.findTableFused_eq (b : FBase) (n : Name) : b.findTableFused? n = b.findTable? n := by
++  rw [FBase.findTableFused?, findBelow_eq, FBase.findTable?]
++  cases h : b.tbls[n]? with
++  | none => rfl
++  | some p => cases p; rfl
++
++@[csimp] theorem FBase.find_eq_fused : @FBase.find? = @FBase.findFused? := by
++  funext b n
++  exact (FBase.findFused_eq b n).symm
++
++@[csimp] theorem FBase.findTable_eq_fused : @FBase.findTable? = @FBase.findTableFused? := by
++  funext b n
++  exact (FBase.findTableFused_eq b n).symm
++
+ /-- The names a `Nat` literal's expansion needs. -/
+ def natLitNames : List Name := [natName, natZeroName, natSuccName]
  
 diff --git a/ConLeche/Verify/Cached/OpsC.lean b/ConLeche/Verify/Cached/OpsC.lean
 index f912d05cd3bc0c848b61ea6166c08e58985bc04b..41f4c332a84166fe4f2ac936d1ce9ef0089e1bd5 100644
