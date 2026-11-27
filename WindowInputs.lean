@@ -1,4 +1,4 @@
-import Init
+import WindowByteCompare
 
 /-! The resident worker holds two unlinked, read-only files containing the exact
 solution bytes and the concatenated retirement plans used to check its certificate.
@@ -27,7 +27,7 @@ inductive Selection where
   | resume (snapshot : Snapshot)
   | full (snapshot : Snapshot)
 
-private abbrev block := 1024 * 1024
+private abbrev block := WindowByteCompare.block
 
 private def planPath (plan : FilePath) (i : Nat) : FilePath := plan / s!"{i}.plan"
 
@@ -71,29 +71,19 @@ def Snapshot.readPlan (s : Snapshot) (i : Nat) : IO ByteArray := do
     data := if data.isEmpty then chunk else data ++ chunk
   return data
 
-/-- Compare exactly `count` bytes and report whether they end in a literal newline. -/
-private def compareBytes (left right : IO.FS.Handle) (count : Nat) : IO (Option Bool) := do
-  let mut remaining := count
-  let mut endsInLF := false
-  while remaining > 0 do
-    let len := (min block remaining).toUSize
-    let x ← left.read len
-    let y ← right.read len
-    if x.isEmpty || x != y then return none
-    endsInLF := x[x.size-1]! == 10
-    remaining := remaining - x.size
-  return some endsInLF
+private def compareBytes (left right : IO.FS.Handle) (count : Nat)
+    (leftEOF := false) (rightEOF := false) : IO (Option Bool) :=
+  WindowByteCompare.compare (fun n => left.read n.toUSize) (fun n => right.read n.toUSize)
+    count leftEOF rightEOF
 
 private def hitMatches (old : Snapshot) (solution plan : FilePath) : IO Bool := do
   old.rewind
   for i in [:old.planLengths.size] do
     let incoming ← IO.FS.Handle.mk (planPath plan i) .read
-    if (← compareBytes old.plans incoming old.planLengths[i]!).isNone ||
-        !(← incoming.read 1).isEmpty then
+    if (← compareBytes old.plans incoming old.planLengths[i]! (rightEOF := true)).isNone then
       return false
   let incoming ← IO.FS.Handle.mk solution .read
-  return (← compareBytes old.solution incoming old.sizes.sum).isSome &&
-    (← old.solution.read 1).isEmpty && (← incoming.read 1).isEmpty
+  return (← compareBytes old.solution incoming old.sizes.sum true true).isSome
 
 private def prefixMatches (old next : Snapshot) (anchor : Nat) : IO Bool := do
   let prefixSizes := old.sizes.take anchor
