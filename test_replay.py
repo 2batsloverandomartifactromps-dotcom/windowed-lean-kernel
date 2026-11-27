@@ -19,6 +19,32 @@ def binder(kind, index, domain, body):
                                  "binderInfo": "default"}}
 
 
+def test_planner_io(plan):
+    # Split CR and LF across regular-file blocks, span multiple blocks, and
+    # end without LF. The piped form also exercises short reads.
+    block_size = 1 << 20
+    rows = [b" " * (block_size - 1) + b"\r\n",
+            b'{"bvar":0,"ie":0}\r\n',
+            b" " * (2 * block_size + 11) + b'{"app":{"arg":0,"fn":0},"ie":1}\r\n',
+            b'{"app":{"arg":1,"fn":0},"ie":2}\r\r']
+    payload = b"".join(rows)
+    path = plan.parent / "planner-rows"
+    path.write_bytes(payload)
+    pipe_plan = plan.with_name("pipe-plan")
+    with path.open("rb") as source:
+        subprocess.run([PLANNER, plan, "1"], stdin=source, check=True, stdout=subprocess.DEVNULL)
+    subprocess.run([PLANNER, pipe_plan, "1"], input=payload, check=True, stdout=subprocess.DEVNULL)
+    for result in (plan, pipe_plan):
+        assert (result / "sizes").read_text() == "".join(f"{len(row)}\n" for row in rows)
+        for w, words in enumerate([(0,), (0, 0), (0, 1), (2, 0, 1)]):
+            assert (result / f"{w}.plan").read_bytes() == struct.pack(f"<{len(words)}I", *words)
+
+    broken = subprocess.run([PLANNER, plan, "1"], input=rows[0] + b'"' + b"x" * (block_size + 1),
+                            capture_output=True)
+    assert broken.returncode == 1
+    assert b"line 2: unterminated string" in broken.stderr, broken.stderr
+
+
 def main():
     prefix = [
         {"meta": {"format": {"version": "3.1.0"}}},
@@ -31,6 +57,7 @@ def main():
     claim = prefix + [{"axiom": {"name": 1, "type": 4, "levelParams": [], "isUnsafe": False}}]
     with TemporaryDirectory() as tmp:
         data = Path(tmp)
+        test_planner_io(data / "plan-io")
         challenge, solution, plan = (data / n for n in ("challenge", "solution", "plan"))
 
         def setup(rows):

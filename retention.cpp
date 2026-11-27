@@ -1,6 +1,7 @@
 // Plan expression-table eviction at fixed line boundaries in a lean4export 3.1 file.
 // The checker treats this plan as a hint. Missing entries fail lookup.
 #include <array>
+#include <cerrno>
 #include <charconv>
 #include <cstdint>
 #include <cstdio>
@@ -11,6 +12,7 @@
 #include <limits>
 #include <memory>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <vector>
 #include <unistd.h>
@@ -28,7 +30,7 @@ using File = std::unique_ptr<FILE, CloseFile>;
 
 struct Lifetimes {
     Id rows_per_window = 1u << 20;
-    Id first_window_rows = 1u << 20;
+    std::uint64_t next_boundary = 1u << 20;
     fs::path scratch_dir;
     std::array<File, 256> buckets;
     std::vector<Use> recent_uses = std::vector<Use>(cache_size);
@@ -69,7 +71,8 @@ struct Lifetimes {
     }
 
     void line(std::string_view s, size_t bytes) {
-        if (rows >= first_window_rows && (rows - first_window_rows) % rows_per_window == 0) {
+        if (rows == next_boundary) {
+            next_boundary += rows_per_window;
             ++window;
             starts.push_back(expressions);
             sizes.push_back(0);
@@ -156,27 +159,79 @@ struct Lifetimes {
         fs::create_directories(dir);
         std::ofstream manifest(dir / "sizes");
         manifest.exceptions(std::ios::failbit | std::ios::badbit);
+        std::array<char, 64 * 1024> encoded;
         for (std::size_t w=0; w<starts.size(); ++w) {
             manifest << sizes[w] << '\n';
             std::ofstream f(dir / (std::to_string(w)+".plan"), std::ios::binary);
             f.exceptions(std::ios::failbit | std::ios::badbit);
+            std::size_t used = 0;
+            auto flush = [&] {
+                f.write(encoded.data(), used);
+                used = 0;
+            };
             auto word = [&](Id v) {
-                char bytes[4] = {char(v), char(v>>8), char(v>>16), char(v>>24)};
-                f.write(bytes, 4);
+                encoded[used++] = char(v);
+                encoded[used++] = char(v >> 8);
+                encoded[used++] = char(v >> 16);
+                encoded[used++] = char(v >> 24);
+                if (used == encoded.size()) flush();
             };
             word(static_cast<Id>(drop[w].size()));
             for (auto id : drop[w]) word(id);
             for (auto id : keep[w]) word(id);
+            if (used != 0) flush();
             f.close();
             live -= drop[w].size();
             live += keep[w].size();
             peak = std::max(peak, live);
             carried += keep[w].size();
         }
+        manifest.close();
         std::cout << "rows=" << rows << " expressions=" << expressions << " windows=" << starts.size()
                   << " scratch_bytes=" << scratch_bytes << " cross_window_ids=" << carried << " peak_live_at_boundary=" << peak << '\n';
     }
 };
+
+// Parse complete rows in the read buffer. Keep only the unfinished row between
+// reads, including for pipes and inputs whose final row has no newline.
+static void read_rows(Lifetimes& life, std::uint64_t& seen_rows) {
+    std::vector<char> block(1u << 20);
+    std::string spanning;
+    auto consume = [&](std::string_view row, std::size_t bytes) {
+        while (!row.empty() && row.back() == '\r') row.remove_suffix(1);
+        ++seen_rows;
+        life.line(row, bytes);
+    };
+    for (;;) {
+        const auto n = read(STDIN_FILENO, block.data(), block.size());
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            throw std::runtime_error("read failed");
+        }
+        if (n == 0) {
+            if (!spanning.empty()) consume(spanning, spanning.size());
+            return;
+        }
+        const char* p = block.data();
+        const char* end = p + n;
+        while (p < end) {
+            const auto* newline = static_cast<const char*>(std::memchr(p, '\n', end - p));
+            if (!newline) {
+                spanning.append(p, end - p);
+                break;
+            }
+            if (spanning.empty()) {
+                const auto size = static_cast<std::size_t>(newline - p);
+                consume({p, size}, size + 1);
+            } else {
+                spanning.append(p, newline - p);
+                consume(spanning, spanning.size() + 1);
+                spanning.clear();
+            }
+            p = newline + 1;
+        }
+    }
+}
 
 int main(int argc, char** argv) {
     if (argc < 2 || argc > 4) {
@@ -192,26 +247,15 @@ int main(int argc, char** argv) {
     if (argc >= 3 && !read_count(argv[2], window_rows)) return 2;
     Id first_window_rows = window_rows;
     if (argc == 4 && !read_count(argv[3], first_window_rows)) return 2;
-    char* line = nullptr;
-    size_t capacity = 0;
     std::uint64_t seen_rows = 0;
     try {
         Lifetimes life(argv[1]);
         life.rows_per_window = window_rows;
-        life.first_window_rows = first_window_rows;
-        ssize_t size;
-        while ((size = getline(&line, &capacity, stdin)) >= 0) {
-            const size_t bytes = static_cast<size_t>(size);
-            while (size && (line[size-1] == '\n' || line[size-1] == '\r')) --size;
-            ++seen_rows;
-            life.line({line, static_cast<size_t>(size)}, bytes);
-        }
-        if (ferror(stdin)) throw std::runtime_error("read failed");
+        life.next_boundary = first_window_rows;
+        read_rows(life, seen_rows);
         life.write(argv[1]);
     } catch (const std::exception& e) {
         std::cerr << "line " << seen_rows << ": " << e.what() << '\n';
-        free(line);
         return 1;
     }
-    free(line);
 }
