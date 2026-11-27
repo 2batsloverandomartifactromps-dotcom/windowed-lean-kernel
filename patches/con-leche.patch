@@ -1,5 +1,211 @@
+diff --git a/ConLeche/Cached/CoreC.lean b/ConLeche/Cached/CoreC.lean
+index c4ec67fae3015e62240570d4721a2d2ad25a9b96..0c89cc3aca8405429ccb15fdc0c9cb445bb16fb4 100644
+--- a/ConLeche/Cached/CoreC.lean
++++ b/ConLeche/Cached/CoreC.lean
+@@ -55,6 +55,90 @@ def unfoldDefinitionI (fe : FEnv) (e : Expr) : CheckCM (Option Expr) := do
+     | _ => pure none
+   | _ => pure none
+ 
++/-- Reuse the definition already found by the visibility and arity checks.
++The cached value and the resulting memo state are the original operation's. -/
++def knownValueAtM (cv : ConstantVal) (value : Expr) (n : Name) (us : List Level) :
++    CheckCM Expr := do
++  let hit? ← modifyGet fun s => (s.constValAt[(n, us)]?, s)
++  match hit? with
++  | some v => pure v
++  | none =>
++    let v ← instLevelParamsM cv.levelParams us value
++    modify fun s =>
++      let mp := s.constValAt
++      let s := { s with constValAt := ∅ }
++      { s with constValAt := mp.insert (n, us) v }
++    pure v
++
++private theorem constValAtM_known {fe : FEnv} {n : Name} {us : List Level}
++    {cv : ConstantVal} {value : Expr} {hint : ReducibilityHint}
++    (h : fe.find? n = some (.defnInfo cv value hint)) :
++    constValAtM fe n n us = knownValueAtM cv value n us := by
++  unfold constValAtM
++  rw [h]
++  rfl
++
++private theorem applyArgs_suffix (e head : Expr) (rest : List Expr) :
++    Expr.mkAppN head (Expr.getAppArgsAccC e rest) =
++      Expr.mkAppN (Expr.mkAppN head (Expr.getAppArgsC e)) rest := by
++  induction e generalizing rest with
++  | app f a ih _ =>
++    change Expr.mkAppN head (Expr.getAppArgsAccC f (a :: rest)) =
++      Expr.mkAppN (Expr.mkAppN head (Expr.getAppArgsAccC f [a])) rest
++    rw [ih (a :: rest), ih [a]]
++    rfl
++  | _ => rfl
++
++/-- Rebuild a short application spine directly on the unfolded value. Long
++spines use the existing tail-recursive argument collector below the cutoff. -/
++def reapplySpine (depth : Nat) (e head : Expr) : Expr :=
++  match depth, e with
++  | 0, _ => Expr.mkAppN head (Expr.getAppArgsC e)
++  | d+1, .app f a => .app (reapplySpine d f head) a
++  | _+1, _ => head
++
++private theorem reapplySpine_eq (depth : Nat) (e head : Expr) :
++    reapplySpine depth e head = Expr.mkAppN head (Expr.getAppArgsC e) := by
++  induction depth generalizing e with
++  | zero => rfl
++  | succ d ih =>
++    cases e with
++    | app f a =>
++      change .app (reapplySpine d f head) a = Expr.mkAppN head (Expr.getAppArgsAccC f [a])
++      rw [ih f, applyArgs_suffix f head [a]]
++      rfl
++    | _ => rfl
++
++def unfoldKnownI (fe : FEnv) (e : Expr) : CheckCM (Option Expr) := do
++  match Expr.getAppFn e with
++  | .const n us =>
++    match fe.find? n with
++    | some (.defnInfo cv value _) =>
++      if us.length = cv.levelParams.length then
++        let v ← knownValueAtM cv value n us
++        pure (some (reapplySpine 8 e v))
++      else pure none
++    | _ => pure none
++  | _ => pure none
++
++@[csimp] theorem unfoldDefinitionI_eq_known : @unfoldDefinitionI = @unfoldKnownI := by
++  funext fe e
++  unfold unfoldDefinitionI unfoldKnownI
++  cases hhead : Expr.getAppFn e with
++  | const n us =>
++    simp only [pure_bind]
++    cases hfind : fe.find? n with
++    | none => rfl
++    | some ci =>
++      cases ci with
++      | defnInfo cv value hint =>
++        by_cases harity : us.length = cv.levelParams.length
++        · simp [harity, constValAtM_known hfind, mkAppNM, reapplySpine_eq]
++        · simp [harity]
++      | _ => rfl
++  | _ => rfl
++
++
+ /-- Twin of `litToCtorIfNat`. -/
+ def litToCtorIfNatI (fe : FEnv) (e : Expr) : CheckCM Expr := do
+   match e with
+@@ -358,14 +442,41 @@ cheap mode `whnfCoreCheapC` (see `whnfCoreLoopI`). -/
+   let st ← get
+   if cheap then pure st.whnfCoreCheapC[e]? else pure st.whnfCoreC[e]?
+ 
+-/-- **`whnf`'s easy cases** (official `whnf`, "Do not cache easy
+-cases"): sorts, free variables, Π-types and literals, which neither
+-head-normalize, reduce as literals nor unfold.  A constant or a
+-lambda-expression still goes through the memo, as in official `whnf`. -/
++/-- Terms that neither head-normalize, reduce as literals, nor unfold. -/
+ @[inline] def whnfEasy : Expr → Bool
+-  | .sort _ | .fvar .. | .forallE .. | .lit _ => true
++  | .sort _ | .fvar .. | .forallE .. | .lam .. | .lit _ => true
+   | _ => false
+ 
++/-- The nontrivial inference cases. An opened free variable already carries
++its type, and a sort's type is computed directly from its level. -/
++@[inline] def inferMemoKey : Expr → Bool
++  | .sort _ | .fvar .. | .const .. => false
++  | _ => true
++
++/-- Compare an instantiated application domain with an existing argument type.
++The walk handles application nodes and direct substitutions. The caller falls
++back to the full instantiation when the shape or depth is outside this walk. -/
++def matchesRevDomain (vs : @& Array Expr) : Nat → (@& Expr) → (@& Expr) → Bool
++  | 0, _, _ => false
++  | fuel + 1, e, candidate =>
++    if e.bvarB = 0 then e == candidate else
++    match e, candidate with
++    | .bvar i, _ =>
++      if h : i < vs.size then
++        let v := vs[vs.size - 1 - i]'(by omega)
++        (i == 0 || v.bvarB == 0) && v == candidate
++      else false
++    | .app f a, .app cf ca =>
++      matchesRevDomain vs fuel f cf && matchesRevDomain vs fuel a ca
++    | _, _ => false
++
++/-- Use the already-inferred argument type when it is exactly the domain at the
++accumulated arguments. A compound match explores at most eight levels. -/
++@[inline] def reuseRevDomainM (e : Expr) (vs : Array Expr) (candidate : Expr) : CheckCM Expr :=
++  if e.bvarB = 0 then pure e
++  else if !vs.isEmpty && matchesRevDomain vs 8 e candidate then pure candidate
++  else instListRevM e vs
++
+ /-- Memoize a unary entry point under its node (`O(1)` key).
+ 
+ `@[inline]`: after
+@@ -1307,8 +1418,8 @@ def inferSpineI (eager : Bool) (lv : Nat) (io : Bool) (depth : Nat) :
+     | .forallE dom body => do
+       -- the per-argument check, unconditional at the full grade, as
+       -- in the spec body `inferBody`
+-      let dom' ← instListRevM dom acc
+       let ta ← inferI eager lv io depth a
++      let dom' ← reuseRevDomainM dom acc ta
+       unless ← defeqArgI eager lv depth a ta dom' do
+         throw (.invalid "application type mismatch")
+       inferSpineI eager lv io depth body (acc.push a) rest
+@@ -1541,15 +1652,7 @@ def inferBodyI (eager : Bool) (lv : Nat) (io : Bool) : Nat → Expr → CheckCM
+     | .fvar idx ty =>
+       if idx < depth then pure ty
+       else throw (.invalid "free variable out of scope")
+-    | .const n us => do
+-      let nm ← pure n
+-      match fe.find? nm with
+-      | none => throw (unknownConstError nm)
+-      | some ci =>
+-        let cv := ci.toConstantVal
+-        unless us.length = cv.levelParams.length do
+-          throw (.invalid s!"incorrect number of universe levels for {nm}")
+-        constTyAtM fe n nm us
++    | .const .. => cachedConstTypeM true fe e
+     | .lit (.natVal n) => do
+       if fe.natLit then do
+         -- a numeral entering the checker is bounded by `maxNatSize` too
+@@ -2003,16 +2106,23 @@ def inferI (eager : Bool) : Nat → Bool → Nat → Expr → CheckCM Expr
+   | 0, _, _, _ => throw (.internal "fuel exhausted: infer")
+   | lv + 1, io, d, e =>
+     if io then
+-      memoEI (·.inferIOC) (fun st mp => { st with inferIOC := mp })
+-        (fun d e => inferBodyIOI eager lv d e) d e
+-    else memoEI (·.inferC) (fun st mp => { st with inferC := mp })
+-      (fun d e => inferBodyI eager lv false d e) d e
++      if inferMemoKey e then
++        memoEI (·.inferIOC) (fun st mp => { st with inferIOC := mp })
++          (fun d e => inferBodyIOI eager lv d e) d e
++      else inferBodyIOI eager lv d e
++    else
++      if inferMemoKey e then
++        memoEI (·.inferC) (fun st mp => { st with inferC := mp })
++          (fun d e => inferBodyI eager lv false d e) d e
++      else inferBodyI eager lv false d e
+ termination_by lv _ _ _ => (lv, 0, 0, 0)
+ 
+ /-- **The definitional-equality entry point**, in the tower `eager`. -/
+ def defeqI (eager : Bool) : Nat → Nat → Expr → Expr → CheckCM Bool
+   | 0, _, _, _ => throw (.internal "fuel exhausted: defeq")
+-  | lv + 1, d, a, b => memoBI (fun d a b => defeqBodyI eager lv d a b) d a b
++  | lv + 1, d, a, b =>
++    if a == b then pure true else
++    memoBI (fun d a b => defeqBodyI eager lv d a b) d a b
+ termination_by lv _ _ _ => (lv, 0, 0, 0)
+ 
+ /-- **The eager entry point** (task #353): the comparison in the eager
+@@ -2022,6 +2132,7 @@ an eager entry never serves a plain query). -/
+ def defeqEI (eager : Bool) : Nat → Nat → Expr → Expr → CheckCM Bool
+   | 0, _, _, _ => throw (.internal "fuel exhausted: defeq")
+   | lv + 1, d, a, b =>
++    if a == b then pure true else
+     withEagerMemos eager (memoBI (fun d a b => defeqBodyI true lv d a b) d a b)
+ termination_by lv _ _ _ => (lv, 0, 0, 0)
+ end
 diff --git a/ConLeche/Cached/ExprOpsC.lean b/ConLeche/Cached/ExprOpsC.lean
-index e206df5542bafbe728c82539b4ab50b45eae68a2..8e0ae8035a62a38ee0875308630f6b38f908c376 100644
+index e206df5542bafbe728c82539b4ab50b45eae68a2..7a59896dd943ad5ccc239f39a6c499ba9d3e668b 100644
 --- a/ConLeche/Cached/ExprOpsC.lean
 +++ b/ConLeche/Cached/ExprOpsC.lean
 @@ -163,6 +163,32 @@ shared-node step and returns a `Squash`, so it is `Subsingleton.elim`
@@ -43,7 +249,187 @@ index e206df5542bafbe728c82539b4ab50b45eae68a2..8e0ae8035a62a38ee0875308630f6b38
    withAddr e fun addr =>
    let key := pkey addr c
    match memo with
-@@ -1170,10 +1197,17 @@ def instLevelParamsXP (ks : @& List Name) (us : @& List Level)
+@@ -676,99 +703,102 @@ abbrev ReentRevP (vs : Array Expr) (n k d : Nat) : Type :=
+   (j : Nat) → j < k → (w : Expr) → ¬ j = 0 → ¬ w.bvarB ≤ d →
+     { r : Expr // r = instantiateRevP vs n w j d }
+ 
+-/-- The non-compound node of the bulk instantiation on a reversed accumulator, past the
+-cutoff: a bare term, the memo is not involved.  Everything but the
+-re-entry is a few comparisons and an array read, inlined into the
+-walk.  The re-entry — a replacement whose value has loose bound
+-variables below the lift — is `reent`: the walk under a FRESH memo (the
+-one place the live prefix `k` shrinks, and `k` is not part of the key),
+-whose memo is dropped (`reentRevP`). -/
+-@[inline] def leafRevP (vs : @& Array Expr) (n k : Nat) (e : @& Expr) (d : Nat) (hk : ¬ k = 0)
+-    (hn : n ≤ vs.size)
+-    (reent : ReentRevP vs n k d)
+-    (hcut : ¬ e.bvarB ≤ d) (hc : (!isCompound e) = true) :
+-    { r : Expr // r = instantiateRevP vs n e k d } :=
+-  match e with
+-  | .bvar i .. =>
+-    if hi : i < d then ⟨.bvar i, by rw [instantiateRevP.eq_def]; simp [hk, hcut, hi]⟩
+-    else if _h : i - d < k then
+-      if h : i - d < n then
+-        let w := vs[n - 1 - (i - d)]'(by omega)
+-        if h0 : i - d = 0 || w.bvarB ≤ d then
+-          ⟨w, by rw [instantiateRevP.eq_def]; simp [hk, hcut, hi, _h, h, hn, w, h0]⟩
+-        else
+-          have h0' : ¬ i - d = 0 ∧ ¬ w.bvarB ≤ d := by
+-            simpa only [Bool.or_eq_true, decide_eq_true_eq, not_or] using h0
+-          match reent (i - d) _h w h0'.1 h0'.2 with
+-          | ⟨r, hr⟩ => ⟨r, by rw [instantiateRevP.eq_def]; simp [hk, hcut, hi, _h, h, hn, w, h0, hr]⟩
+-      else ⟨.bvar i, by rw [instantiateRevP.eq_def]; simp [hk, hcut, hi, _h, h]⟩
+-    else ⟨Expr.mkBvar (i - k), by rw [instantiateRevP.eq_def]; simp [hk, hcut, hi, _h]⟩
+-  | .fvar idx ty .. => ⟨.fvar idx ty, by rw [instantiateRevP.eq_def]; simp [hk, hcut]⟩
+-  | .sort u .. => ⟨.sort u, by rw [instantiateRevP.eq_def]; simp [hk, hcut]⟩
+-  | .const c us .. => ⟨.const c us, by rw [instantiateRevP.eq_def]; simp [hk, hcut]⟩
+-  | .lit l .. => ⟨.lit l, by rw [instantiateRevP.eq_def]; simp [hk, hcut]⟩
+-  | .app .. | .lam .. | .forallE .. | .letE .. | .proj .. => absurd hc (by simp [isCompound])
+-
+-/-- The child step of `instantiateRevXP` (`k` is the parent's live
+-prefix): the cutoff; a non-compound child is `leafRevP`, a bare term —
+-no `(term, memo)` pair is built for it, and the memo passes on
+-untouched; a compound child gets the exclusivity read.  `reent` and
+-`rec` are passed as partial applications of the walk's two functions,
+-so no closure is built: once this is inlined, each is a direct call. -/
+-@[inline] def enterRevP (vs : @& Array Expr) (n : Nat) (e : @& Expr) (k d : Nat) (hk : ¬ k = 0)
+-    (hn : n ≤ vs.size)
+-    (memo : MemoXP (fun e d => instantiateRevP vs n e k d))
++/-- Substitute a bound variable at or above `d`. The innermost variable
++reads the last entry directly. The live-prefix bound `k ≤ n` justifies
++other array reads. Re-entry for an open replacement decreases the live
++prefix and uses a fresh memo. -/
++@[inline] def leafRevP (vs : @& Array Expr) {n : Nat} (last k i d : Nat)
++    (hlast : last = n - 1) (hk : ¬ k = 0) (hn : n ≤ vs.size) (hkn : k ≤ n)
+     (reent : ReentRevP vs n k d)
++    (hi : ¬ i < d) : { r : Expr // r = instantiateRevP vs n (.bvar i) k d } :=
++  have hcut : ¬ (Expr.bvar i).bvarB ≤ d := by rw [bvarB_eq, bvarBound]; omega
++  if heq : i = d then
++    let w := vs[last]'(by omega)
++    ⟨w, by
++      subst last
++      subst i
++      have hk' : 0 < k := by omega
++      have hn' : 0 < n := by omega
++      rw [instantiateRevP.eq_def]
++      simp [hk, hcut, hk', hn', hn, w]⟩
++  else if hj : i - d < k then
++    have h : i - d < n := by omega
++    have h0 : ¬ i - d = 0 := by omega
++    let w := vs[last - (i - d)]'(by omega)
++    if hw : w.bvarB ≤ d then
++      ⟨w, by subst last; rw [instantiateRevP.eq_def]; simp [hk, hcut, hi, hj, h, hn, w, h0, hw]⟩
++    else
++      match reent (i - d) hj w h0 hw with
++      | ⟨r, hr⟩ => ⟨r, by
++        subst last
++        rw [instantiateRevP.eq_def]
++        simp [hk, hcut, hi, hj, h, hn, w, h0, hw, hr]⟩
++  else ⟨Expr.mkBvar (i - k), by rw [instantiateRevP.eq_def]; simp [hk, hcut, hi, hj]⟩
++
++/-- Recognize leaves before checking the computed bound. A bound-variable
++leaf decides the cutoff from its index, and the other leaves are closed. -/
++@[inline] def enterRevP (vs : @& Array Expr) {n : Nat} (last : Nat) (e : @& Expr) (k d : Nat)
++    (hlast : last = n - 1) (hk : ¬ k = 0) (hn : n ≤ vs.size) (hkn : k ≤ n)
++    (memo : MemoXP (fun e d => instantiateRevP vs n e k d)) (reent : ReentRevP vs n k d)
+     (rec : (hcut : ¬ e.bvarB ≤ d) → Squash (ResXP (fun e d => instantiateRevP vs n e k d) e d)) :
+     Squash (ResXP (fun e d => instantiateRevP vs n e k d) e d) :=
+-  if hcut : e.bvarB ≤ d then Squash.mk (⟨e, (instantiateRevP_cut hcut).symm⟩, memo)
+-  else if hc : !isCompound e then Squash.mk (leafRevP vs n k e d hk hn reent hcut hc, memo)
+-  else withExcl e fun excl =>
+-    if excl then rec hcut else memo.shared e d fun _ => rec hcut
++  (match (motive := ∀ x : Expr, e = x → Squash (ResXP (fun e d => instantiateRevP vs n e k d) e d)) e with
++  | .bvar i => fun h =>
++    if hi : i < d then
++      Squash.mk (⟨e, (instantiateRevP_cut (by rw [h, bvarB_eq, bvarBound]; omega)).symm⟩, memo)
++    else
++      let r := leafRevP vs last k i d hlast hk hn hkn reent hi
++      Squash.mk (⟨r.1, by simpa only [h] using r.2⟩, memo)
++  | .fvar .. | .sort .. | .const .. | .lit .. => fun h =>
++    Squash.mk (⟨e, (instantiateRevP_cut (by simp [h, bvarB_eq, bvarBound])).symm⟩, memo)
++  | _ => fun _ =>
++    if hcut : e.bvarB ≤ d then Squash.mk (⟨e, (instantiateRevP_cut hcut).symm⟩, memo)
++    else withExcl e fun excl =>
++      if excl then rec hcut else memo.shared e d fun _ => rec hcut) rfl
+ 
+ mutual
+ 
+ /-- The re-entry of `leafRevP`: the walk at the shorter live prefix `j`
+ under a fresh memo, which is dropped. -/
+-def reentRevP (vs : @& Array Expr) (n k d : Nat) (hn : n ≤ vs.size) (j : Nat) (_hj : j < k) (w : @& Expr)
++def reentRevP (vs : @& Array Expr) {n : Nat} (last k d : Nat)
++    (hlast : last = n - 1) (hn : n ≤ vs.size) (hkn : k ≤ n) (j : Nat) (hj : j < k) (w : @& Expr)
+     (h0 : ¬ j = 0) (hw : ¬ w.bvarB ≤ d) : { r : Expr // r = instantiateRevP vs n w j d } :=
+-  ⟨resTerm (instantiateRevXP vs n j none w d h0 hn hw), resTerm_eq _⟩
++  ⟨resTerm (instantiateRevXP vs last j none w d hlast h0 hn (by omega) hw), resTerm_eq _⟩
+ termination_by (j, sizeOf w + 1)
+ decreasing_by
+   all_goals (apply Prod.Lex.right; omega)
+ 
+-/-- The walk of the bulk instantiation on a reversed accumulator (the node is past the
+-cutoff: the wrapper and `enterRevP` test it).  A non-compound node is
+-`leafRevP`'s. -/
+-def instantiateRevXP (vs : @& Array Expr) (n k : Nat) (memo : MemoXP (fun e d => instantiateRevP vs n e k d))
+-    (e : @& Expr) (d : Nat) (hk : ¬ k = 0) (hn : n ≤ vs.size) (hcut : ¬ e.bvarB ≤ d) :
++/-- The bulk instantiation walk for a node past the bound-variable cutoff. -/
++def instantiateRevXP (vs : @& Array Expr) {n : Nat} (last k : Nat) (memo : MemoXP (fun e d => instantiateRevP vs n e k d))
++    (e : @& Expr) (d : Nat) (hlast : last = n - 1) (hk : ¬ k = 0) (hn : n ≤ vs.size)
++    (hkn : k ≤ n) (hcut : ¬ e.bvarB ≤ d) :
+     Squash (ResXP (fun e d => instantiateRevP vs n e k d) e d) :=
+   match e with
+   | .app f a .. =>
+-    enterRevP vs n f k d hk hn memo (reentRevP vs n k d hn) (instantiateRevXP vs n k memo f d hk hn) |>.lift fun (⟨f', hf⟩, memo) =>
+-    enterRevP vs n a k d hk hn memo (reentRevP vs n k d hn) (instantiateRevXP vs n k memo a d hk hn) |>.lift fun (⟨a', ha⟩, memo) =>
++    enterRevP vs last f k d hlast hk hn hkn memo (reentRevP vs last k d hlast hn hkn) (instantiateRevXP vs last k memo f d hlast hk hn hkn) |>.lift fun (⟨f', hf⟩, memo) =>
++    enterRevP vs last a k d hlast hk hn hkn memo (reentRevP vs last k d hlast hn hkn) (instantiateRevXP vs last k memo a d hlast hk hn hkn) |>.lift fun (⟨a', ha⟩, memo) =>
+     Squash.mk (⟨mkApp f' a', by dsimp only; rw [instantiateRevP.eq_def]; simp [hk, hcut, hf, ha, mkApp]⟩, memo)
+   | .lam ty body .. =>
+-    enterRevP vs n ty k d hk hn memo (reentRevP vs n k d hn) (instantiateRevXP vs n k memo ty d hk hn) |>.lift fun (⟨ty', ht⟩, memo) =>
+-    enterRevP vs n body k (d + 1) hk hn memo (reentRevP vs n k (d + 1) hn) (instantiateRevXP vs n k memo body (d + 1) hk hn) |>.lift fun (⟨b', hb⟩, memo) =>
++    enterRevP vs last ty k d hlast hk hn hkn memo (reentRevP vs last k d hlast hn hkn) (instantiateRevXP vs last k memo ty d hlast hk hn hkn) |>.lift fun (⟨ty', ht⟩, memo) =>
++    enterRevP vs last body k (d + 1) hlast hk hn hkn memo (reentRevP vs last k (d + 1) hlast hn hkn) (instantiateRevXP vs last k memo body (d + 1) hlast hk hn hkn) |>.lift fun (⟨b', hb⟩, memo) =>
+     Squash.mk (⟨mkLam ty' b', by dsimp only; rw [instantiateRevP.eq_def]; simp [hk, hcut, ht, hb, mkLam]⟩, memo)
+   | .forallE ty body .. =>
+-    enterRevP vs n ty k d hk hn memo (reentRevP vs n k d hn) (instantiateRevXP vs n k memo ty d hk hn) |>.lift fun (⟨ty', ht⟩, memo) =>
+-    enterRevP vs n body k (d + 1) hk hn memo (reentRevP vs n k (d + 1) hn) (instantiateRevXP vs n k memo body (d + 1) hk hn) |>.lift fun (⟨b', hb⟩, memo) =>
++    enterRevP vs last ty k d hlast hk hn hkn memo (reentRevP vs last k d hlast hn hkn) (instantiateRevXP vs last k memo ty d hlast hk hn hkn) |>.lift fun (⟨ty', ht⟩, memo) =>
++    enterRevP vs last body k (d + 1) hlast hk hn hkn memo (reentRevP vs last k (d + 1) hlast hn hkn) (instantiateRevXP vs last k memo body (d + 1) hlast hk hn hkn) |>.lift fun (⟨b', hb⟩, memo) =>
+     Squash.mk (⟨mkForallE ty' b', by dsimp only; rw [instantiateRevP.eq_def]; simp [hk, hcut, ht, hb, mkForallE]⟩, memo)
+   | .letE ty val body .. =>
+-    enterRevP vs n ty k d hk hn memo (reentRevP vs n k d hn) (instantiateRevXP vs n k memo ty d hk hn) |>.lift fun (⟨ty', ht⟩, memo) =>
+-    enterRevP vs n val k d hk hn memo (reentRevP vs n k d hn) (instantiateRevXP vs n k memo val d hk hn) |>.lift fun (⟨v', hv⟩, memo) =>
+-    enterRevP vs n body k (d + 1) hk hn memo (reentRevP vs n k (d + 1) hn) (instantiateRevXP vs n k memo body (d + 1) hk hn) |>.lift fun (⟨b', hb⟩, memo) =>
++    enterRevP vs last ty k d hlast hk hn hkn memo (reentRevP vs last k d hlast hn hkn) (instantiateRevXP vs last k memo ty d hlast hk hn hkn) |>.lift fun (⟨ty', ht⟩, memo) =>
++    enterRevP vs last val k d hlast hk hn hkn memo (reentRevP vs last k d hlast hn hkn) (instantiateRevXP vs last k memo val d hlast hk hn hkn) |>.lift fun (⟨v', hv⟩, memo) =>
++    enterRevP vs last body k (d + 1) hlast hk hn hkn memo (reentRevP vs last k (d + 1) hlast hn hkn) (instantiateRevXP vs last k memo body (d + 1) hlast hk hn hkn) |>.lift fun (⟨b', hb⟩, memo) =>
+     Squash.mk (⟨mkLetE ty' v' b', by dsimp only; rw [instantiateRevP.eq_def]; simp [hk, hcut, ht, hv, hb, mkLetE]⟩, memo)
+   | .proj sn i sub .. =>
+-    enterRevP vs n sub k d hk hn memo (reentRevP vs n k d hn) (instantiateRevXP vs n k memo sub d hk hn) |>.lift fun (⟨s', hs⟩, memo) =>
++    enterRevP vs last sub k d hlast hk hn hkn memo (reentRevP vs last k d hlast hn hkn) (instantiateRevXP vs last k memo sub d hlast hk hn hkn) |>.lift fun (⟨s', hs⟩, memo) =>
+     Squash.mk (⟨mkProj sn i s', by dsimp only; rw [instantiateRevP.eq_def]; simp [hk, hcut, hs, mkProj]⟩, memo)
+-  | .bvar i => Squash.mk (leafRevP vs n k (.bvar i) d hk hn (reentRevP vs n k d hn) hcut rfl, memo)
+-  | .fvar idx ty => Squash.mk (leafRevP vs n k (.fvar idx ty) d hk hn (reentRevP vs n k d hn) hcut rfl, memo)
+-  | .sort u => Squash.mk (leafRevP vs n k (.sort u) d hk hn (reentRevP vs n k d hn) hcut rfl, memo)
+-  | .const c us => Squash.mk (leafRevP vs n k (.const c us) d hk hn (reentRevP vs n k d hn) hcut rfl, memo)
+-  | .lit l => Squash.mk (leafRevP vs n k (.lit l) d hk hn (reentRevP vs n k d hn) hcut rfl, memo)
++  | .bvar i =>
++    have hi : ¬ i < d := by rw [bvarB_eq, bvarBound] at hcut; omega
++    Squash.mk (leafRevP vs last k i d hlast hk hn hkn (reentRevP vs last k d hlast hn hkn) hi, memo)
++  | .fvar .. | .sort .. | .const .. | .lit .. =>
++    False.elim (hcut (by simp [bvarB_eq, bvarBound]))
+ termination_by (k, sizeOf e)
+ decreasing_by
+   all_goals first
+@@ -787,7 +817,7 @@ def instantiateRevRange (e : @& Expr) (vs : @& Array Expr) (s n : Nat) (d : Nat
+   let n := min n vs.size
+   if hk : n - s = 0 then e
+   else if hcut : e.bvarB ≤ d then e
+-  else resTerm (instantiateRevXP vs n (n - s) none e d hk (Nat.min_le_right ..) hcut)
++  else resTerm (instantiateRevXP vs (n - 1) (n - s) none e d rfl hk (Nat.min_le_right ..) (Nat.sub_le ..) hcut)
+ 
+ /-- Bulk instantiation on a reversed accumulator array: the whole
+ array's range. -/
+@@ -1170,10 +1200,17 @@ def instLevelParamsXP (ks : @& List Name) (us : @& List Level)
      enterLPP ks us sub memo (fun h => instLevelParamsXP ks us memo sub h) |>.lift fun (⟨s', hs⟩, memo) =>
      Squash.mk (⟨mkProj sn i s', by rw [instLevelParamsP.eq_def, ite_eq_right hcut]; simp only [hs, mkProj]⟩, memo)
  
@@ -63,7 +449,7 @@ index e206df5542bafbe728c82539b4ab50b45eae68a2..8e0ae8035a62a38ee0875308630f6b38
    resTerm (instLevelParamsXP ks us none e hcut)
  
  /-! ## Constant substitution (task #497)
-@@ -1304,13 +1338,6 @@ The one walk of this file that is NOT of this shape is
+@@ -1304,13 +1341,6 @@ The one walk of this file that is NOT of this shape is
  `fvarLeavesGoC`, whose memo is a visited SET; its docstring says
  why. -/
  
@@ -77,7 +463,7 @@ index e206df5542bafbe728c82539b4ab50b45eae68a2..8e0ae8035a62a38ee0875308630f6b38
  /-- A `Bool` memo entry: the node it was decided for, the cursor, the
  decision, and the proof — the entry is its own invariant (`PEnt` with
  `Bool` in place of the rebuilt term). -/
-@@ -1358,6 +1385,7 @@ record under the key read BEFORE the descent (`MemoXP.shared`
+@@ -1358,6 +1388,7 @@ record under the key read BEFORE the descent (`MemoXP.shared`
  verbatim, with `BEnt` for `PEnt`). -/
  @[inline] def MemoB.shared {s : Expr → Nat → Bool} (memo : MemoB s) (e : Expr) (c : Nat)
      (rec : Unit → Squash (ResB s e c)) : Squash (ResB s e c) :=
@@ -86,10 +472,73 @@ index e206df5542bafbe728c82539b4ab50b45eae68a2..8e0ae8035a62a38ee0875308630f6b38
    let key := pkey addr c
    match memo with
 diff --git a/ConLeche/Cached/StateC.lean b/ConLeche/Cached/StateC.lean
-index afd3806fc5da658ba96479808bd6a1bd850e7bcd..bbed77a36e27201a79fcb5c643aa0f9aec954e9d 100644
+index afd3806fc5da658ba96479808bd6a1bd850e7bcd..0476e70a50d562da49dc4f8b76a72c679f6ff6fb 100644
 --- a/ConLeche/Cached/StateC.lean
 +++ b/ConLeche/Cached/StateC.lean
-@@ -609,17 +609,9 @@ def constsResolveFXP (fe : @& FEnv) (memo : Expr.MemoB0 (constsResolveFP fe))
+@@ -259,7 +259,9 @@ def natResultRefused (maxNatSize : Nat) (op : NatBinOp) (x : Expr) : Bool :=
+ level-instantiated stored constants, the level-operation memos, and
+ the persistent bulk-instantiation memo (task #145). -/
+ structure CState where
+-  constTyAt : Std.HashMap (Name × List Level) Expr := {}
++  /-- Types of constant expressions at their checked universe arities. The
++  result applies to either inference grade and transparency mode. -/
++  constTyAt : Std.HashMap Expr Expr := {}
+   constValAt : Std.HashMap (Name × List Level) Expr := {}
+   ruleBodyAt : Std.HashMap (Name × Name × List Level) Expr := {}
+   whnfCoreC : Std.HashMap Expr Expr := {}
+@@ -431,23 +433,34 @@ def isEquivListLM : List Level → List Level → CheckCM (Option Bool)
+ 
+ /-! ## Lazy stored-constant conversions -/
+ 
+-/-- The level-instantiated *type* of the stored constant `n`. -/
+-def constTyAtM (fe : FEnv) (_nI : Name) (n : Name) (us : List Level) :
+-    CheckCM Expr := do
+-  let hit? ← modifyGet fun s => (s.constTyAt[(n, us)]?, s)
+-  match hit? with
+-  | some i => pure i
+-  | none =>
+-    match fe.find? n with
+-    | some ci =>
+-      let cv := ci.toConstantVal
+-      let i ← instLevelParamsM cv.levelParams us cv.type
+-      modify fun s =>
+-        let mp := s.constTyAt
+-        let s := { s with constTyAt := ∅ }
+-        { s with constTyAt := mp.insert (n, us) i }
+-      pure i
+-    | none => throw (.internal "constTyAtM: unknown constant")
++/-- Read a constant's type. A memo hit also certifies the arity, so both
++inference grades can reuse it directly. Internal type reads may request a
++substitution at a different arity, in which case the result is discarded
++after the caller uses it. -/
++@[inline] def cachedConstTypeM (strict : Bool) (fe : FEnv) (key : Expr) : CheckCM Expr :=
++  match key with
++  | .const n us => do
++    match (← get).constTyAt[key]? with
++    | some i => pure i
++    | none =>
++      match fe.find? n with
++      | some ci =>
++        let cv := ci.toConstantVal
++        let arityOk := us.length == cv.levelParams.length
++        if strict && !arityOk then
++          throw (.invalid s!"incorrect number of universe levels for {n}")
++        let i ← instLevelParamsM cv.levelParams us cv.type
++        if arityOk then modify fun s =>
++          let mp := s.constTyAt
++          let s := { s with constTyAt := ∅ }
++          { s with constTyAt := mp.insert key i }
++        pure i
++      | none => throw (if strict then unknownConstError n else .internal "constTyAtM: unknown constant")
++  | _ => throw (.internal "cachedConstTypeM: constant expected")
++
++/-- The level-instantiated type of the stored constant `n`. -/
++def constTyAtM (fe : FEnv) (_nI : Name) (n : Name) (us : List Level) : CheckCM Expr :=
++  cachedConstTypeM false fe (.const n us)
+ 
+ /-- The level-instantiated *value* of the stored definition `n`. -/
+ def constValAtM (fe : FEnv) (_nI : Name) (n : Name) (us : List Level) :
+@@ -609,17 +622,9 @@ def constsResolveFXP (fe : @& FEnv) (memo : Expr.MemoB0 (constsResolveFP fe))
      (e : @& Expr) : Squash (Expr.ResB0 (constsResolveFP fe) e) :=
    match e with
    | .bvar .. | .sort .. => Squash.mk (⟨true, by rw [constsResolveFP]⟩, memo)
@@ -110,7 +559,7 @@ index afd3806fc5da658ba96479808bd6a1bd850e7bcd..bbed77a36e27201a79fcb5c643aa0f9a
    | .fvar _ ty .. =>
      enterCRF fe ty memo (fun _ => constsResolveFXP fe memo ty) |>.lift fun (⟨rt, ht⟩, memo) =>
      Squash.mk (⟨rt, by rw [constsResolveFP, ← ht]⟩, memo)
-@@ -656,12 +648,12 @@ def constsResolveFXP (fe : @& FEnv) (memo : Expr.MemoB0 (constsResolveFP fe))
+@@ -656,12 +661,12 @@ def constsResolveFXP (fe : @& FEnv) (memo : Expr.MemoB0 (constsResolveFP fe))
      | false, ht =>
        Squash.mk (⟨false, by rw [constsResolveFP, ← ht]; simp⟩, memo)
    | .proj sn _ sub .. =>
@@ -526,6 +975,175 @@ index 95829254a4ad46dad6af0f2b1d745a5064afaf7e..870cb555cb9719d1243de035023fac8d
  /-- The `Nat`-literal flag is a function of the lookups. -/
  theorem natLit_congr {fe₁ fe₂ : FEnv} (h : fe₁.find? = fe₂.find?) : fe₁.natLit = fe₂.natLit := by
    rw [fe₁.natLit_eq, fe₂.natLit_eq]
+diff --git a/ConLeche/Verify/Cached/DiscC4.lean b/ConLeche/Verify/Cached/DiscC4.lean
+index e59e0dee5260cc274c2d234cc59ed844d505d672..920362a607711f8700b29fe1f5d0458cc05836ee 100644
+--- a/ConLeche/Verify/Cached/DiscC4.lean
++++ b/ConLeche/Verify/Cached/DiscC4.lean
+@@ -791,6 +791,53 @@ theorem CoreFns.ioView_infer {m : Type → Type} (r : CoreFns m) (d : Nat) (e :
+ As for the argument loop: the cached loops by their `eq_def`, the pure
+ mirrors' own equation lemmas in the `sym` list. -/
+ 
++theorem matchesRevDomain_spec {vs : Array Expr} {fuel : Nat} {e candidate : Expr}
++    (h : matchesRevDomain vs fuel e candidate = true) :
++    e.instantiateList vs.toList.reverse = candidate := by
++  induction fuel generalizing e candidate with
++  | zero => exact nomatch h
++  | succ fuel ih =>
++    rw [matchesRevDomain.eq_def] at h
++    simp only [] at h
++    split at h
++    · rename_i hc
++      rw [instantiateList_eq_self (bvarB_le (Nat.le_of_eq hc))]
++      exact eq_of_beq h
++    · cases e <;> try contradiction
++      case bvar i _ =>
++        simp only [] at h
++        split at h
++        · rename_i hi
++          have he := eq_of_beq (Bool.and_eq_true_iff.mp h).2
++          have hb := Bool.or_eq_true_iff.mp (Bool.and_eq_true_iff.mp h).1
++          rw [instantiateList]
++          simp only [Nat.not_lt_zero, ↓reduceIte, Nat.sub_zero, List.length_reverse,
++            Array.length_toList, hi, dite_true, List.getElem_reverse, Array.getElem_toList]
++          obtain hi0 | hv := hb
++          · have hi0 : i = 0 := eq_of_beq hi0
++            simpa [hi0, instantiateList_nil] using he
++          · rw [instantiateList_eq_self (bvarB_le (Nat.le_of_eq (eq_of_beq hv)))]
++            exact he
++        · contradiction
++      case app f a =>
++        cases candidate <;> try contradiction
++        case app cf ca =>
++          obtain ⟨hf, ha⟩ := Bool.and_eq_true_iff.mp h
++          rw [instantiateList, ih hf, ih ha]
++
++theorem reuseRevDomainM_spec {s₀ : CState} (hs : CSOK mode eager env s₀)
++    (e : Expr) (vs : Array Expr) (candidate : Expr) :
++    ⦃fun s => s = s₀⦄ reuseRevDomainM e vs candidate
++    ⦃fun r s' => CSOK mode eager env s' ∧ r = e.instantiateList vs.toList.reverse; ⊤⦄ := by
++  unfold reuseRevDomainM
++  split
++  · rename_i hb
++    exact CEff.triple (CEff.pure hs (instantiateList_eq_self (bvarB_le (Nat.le_of_eq hb))).symm)
++  · split
++    · rename_i hm
++      exact CEff.triple (CEff.pure hs (matchesRevDomain_spec (Bool.and_eq_true_iff.mp hm).2).symm)
++    · exact instListRevM_spec hs e vs 0
++
+ /-- The application-inference spine loop simulates its pure mirror. -/
+ theorem inferSpineC_spec (ih : SSimC mode eager env f) {d : Nat} :
+     ∀ {args : List Expr} {ty : Expr} {acc : Array Expr} {s₀ : CState}, CSOK mode eager env s₀ →
+@@ -809,7 +856,7 @@ theorem inferSpineC_spec (ih : SSimC mode eager env f) {d : Nat} :
+     intro _ _ _ _ _ _
+     sym only [conleche_grind, inferSpine.eq_2, inferSpine.eq_3, toListRev_singleton] =>
+       vcgen [inferSpineI.eq_def, instListRevM_spec (mode := mode) (eager := eager) (env := env),
+-          ih.infer_spec,
++        reuseRevDomainM_spec (mode := mode) (eager := eager) (env := env), ih.infer_spec,
+         ih.whnf_spec, defeqArgC_spec ih, ihr] <;> finish
+ 
+ /-- The io-grade spine loop simulates its pure mirror. -/
+@@ -1253,7 +1300,7 @@ theorem inferBodyC_spec (ih : SSimC mode eager env f) (henv : EnvWF env) :
+       toListRev_empty, Option.isSome_some, EnvWF.constTy_closed henv, wscoped_typeAt henv] =>
+     vcgen [inferBodyI.eq_def, peelFuelM, maxNatSizeM, inst1M_spec (mode := mode) (eager := eager) (env := env),
+         ih.infer_spec, ih.whnf_spec, ih.defeq_spec,
+-      ensureSortC_spec ih, constTyAtM_spec (mode := mode) (eager := eager) (env := env),
++      ensureSortC_spec ih, strictConstTypeM_spec (mode := mode) (eager := eager) (env := env),
+       inferSpineC_spec ih, inferPisC_tail_spec ih, inferLamsC_tail_spec ih henv,
+       checkProjGuardC_spec ih henv] <;> finish
+ 
+@@ -1292,7 +1339,7 @@ theorem inferBodyIOC_spec (ih : SSimC mode eager env f) (henv : EnvWF env) :
+       abstract1C_spec, EnvWF.constTy_closed henv, wscoped_typeAt henv] =>
+     vcgen [inferBodyIOI.eq_def, inferBodyI.eq_def, maxNatSizeM, abstract1M, ensureSortIOC_spec ih,
+       inst1M_spec (mode := mode) (eager := eager) (env := env), ih.inferIO_spec, ih.whnf_spec,
+-      constTyAtM_spec (mode := mode) (eager := eager) (env := env), inferSpineIOC_spec ih,
++      strictConstTypeM_spec (mode := mode) (eager := eager) (env := env), inferSpineIOC_spec ih,
+       checkProjGuardC_specIO ih henv] <;>
+           finish
+ 
+diff --git a/ConLeche/Verify/Cached/KnotC.lean b/ConLeche/Verify/Cached/KnotC.lean
+index 3cbda1124ec1fd107ed5b04cb608042aa8e721d7..128e482737c458e59c49b6886988cb931ba7845d 100644
+--- a/ConLeche/Verify/Cached/KnotC.lean
++++ b/ConLeche/Verify/Cached/KnotC.lean
+@@ -268,6 +268,16 @@ grind_pattern [conleche_grind] Runs.defeq_of_body =>
+   Runs (defeqBody mode eager (fueledFns mode eager env) env d a b) r, (fueledFns mode eager
+       env).defeq d a b
+ 
++/-- Exact expression equality closes either tower at its first fuel step. -/
++theorem Runs.defeq_refl {d : Nat} {a b : Expr} (h : (a == b) = true) :
++    Runs ((fueledFns mode eager env).defeq d a b) true := by
++  refine ⟨1, ?_⟩
++  show defeqBody mode eager (pureFns mode eager env 0) env d a b = .ok true
++  simp only [defeqBody, h, ite_true]
++  rfl
++grind_pattern [conleche_grind] Runs.defeq_refl =>
++  Runs ((fueledFns mode eager env).defeq d a b) true
++
+ theorem CSOK.defeq_insert (henv : EnvWF env) {s : CState} {d : Nat} {a b : Expr} {r : Bool}
+     (hs : CSOK mode eager env s) (hwa : Expr.WScoped d a) (hwb : Expr.WScoped d b)
+     (h : Runs (defeqBody mode eager (fueledFns mode eager env) env d a b) r) :
+@@ -328,16 +338,28 @@ private theorem ssimC_all (env : Env) (henv : EnvWF env) :
+       defeqE := fun {s₀ d i j a b} hs hdena hdenb hwa hwb => by
+         refine SimC.congr_fueled (p := (fueledFns .verified true env).defeq d a b)
+           (fun F => defeqE_def env F d a b) ?_
+-        have hE : defeqEI .verified (mkFEnv env) eager (f + 1) d i j =
+-            withEagerMemos eager (defeqI .verified (mkFEnv env) true (f + 1) d i j) := by
+-          rw [defeqEI.eq_def, defeqI.eq_def]
+-        rw [hE]
+         obtain rfl := hdena
+         obtain rfl := hdenb
+-        exact SimC.eagerMemos hs (fun hs₁ => SimC.of_tripleVC (memoBI_defeq_spec henv
+-          (fun hs hwa hwb =>
+-            defeqBodyC_spec (ssimC_all env henv f true) henv hs hwa hwb)
+-          hs₁ hwa hwb))
++        cases heq : i == j with
++        | false =>
++          have hE : defeqEI .verified (mkFEnv env) eager (f + 1) d i j =
++              withEagerMemos eager (defeqI .verified (mkFEnv env) true (f + 1) d i j) := by
++            rw [defeqEI.eq_def, defeqI.eq_def]
++            simp only [heq, Bool.false_eq_true, ↓reduceIte]
++          rw [hE]
++          exact SimC.eagerMemos hs (fun hs₁ => SimC.of_tripleVC (memoBI_defeq_spec henv
++            (fun hs hwa hwb =>
++              defeqBodyC_spec (ssimC_all env henv f true) henv hs hwa hwb)
++            hs₁ hwa hwb))
++        | true =>
++          rw [defeqEI.eq_def]
++          simp only [heq, ↓reduceIte]
++          intro r s hr
++          change Except.ok (true, s₀) = .ok (r, s) at hr
++          cases hr
++          obtain ⟨F, hF⟩ := Runs.defeq_refl (mode := .verified) (eager := true)
++            (env := env) (d := d) heq
++          exact ⟨hs, true, rfl, F, hF⟩
+       -- the io slot (task #172 B4): the io body at every mode, in both
+       -- knots
+       inferIO := fun hs hden hw => by
+diff --git a/ConLeche/Verify/Cached/KnotCongr.lean b/ConLeche/Verify/Cached/KnotCongr.lean
+index d6081d9c3ad938714fa0745607b7cb6892d60b20..462f991439ddf71e1629f459d5395ded14c3de53 100644
+--- a/ConLeche/Verify/Cached/KnotCongr.lean
++++ b/ConLeche/Verify/Cached/KnotCongr.lean
+@@ -110,7 +110,11 @@ theorem ctorHeadAgainstC_congr (hfe : fe₁.find? = fe₂.find?) :
+ /-- `constTyAtM` reads `fe` only through `find?`. -/
+ theorem constTyAtM_congr (hfe : fe₁.find? = fe₂.find?) :
+     constTyAtM fe₁ = constTyAtM fe₂ := by
+-  funext nI n us; unfold constTyAtM; simp only [hfe]
++  funext nI n us; simp only [constTyAtM, cachedConstTypeM, hfe]
++
++theorem cachedConstTypeM_congr (hfe : fe₁.find? = fe₂.find?) (strict : Bool) :
++    cachedConstTypeM strict fe₁ = cachedConstTypeM strict fe₂ := by
++  funext e; unfold cachedConstTypeM; simp only [hfe]
+ 
+ /-- `constValAtM` reads `fe` only through `find?`. -/
+ theorem constValAtM_congr (hfe : fe₁.find? = fe₂.find?) :
+@@ -582,7 +586,7 @@ theorem inferBodyI_congr (hfe : fe₁.find? = fe₂.find?)
+     inferBodyI mode fe₁ eager lv = inferBodyI mode fe₂ eager lv := by
+   funext io depth e; rw [inferBodyI.eq_def, inferBodyI.eq_def]
+   simp only [hfe, FEnv.natLit_congr hfe, FEnv.strLit_congr hfe,
+-    constTyAtM_congr hfe, inferSpineI_congr hfe h, findProj?_congr hfe htb, htb,
++    cachedConstTypeM_congr hfe, inferSpineI_congr hfe h, findProj?_congr hfe htb, htb,
+     checkProjGuardI_congr hfe h, inferPisI_congr hfe h, inferLamsI_congr hfe h,
+     ensureSortI_congr hfe h, h]
+ 
 diff --git a/ConLeche/Verify/Cached/OpsC.lean b/ConLeche/Verify/Cached/OpsC.lean
 index f912d05cd3bc0c848b61ea6166c08e58985bc04b..41f4c332a84166fe4f2ac936d1ce9ef0089e1bd5 100644
 --- a/ConLeche/Verify/Cached/OpsC.lean
@@ -574,3 +1192,117 @@ index f912d05cd3bc0c848b61ea6166c08e58985bc04b..41f4c332a84166fe4f2ac936d1ce9ef0
  
  /-- The executable projection-type instantiation is the spec's
  (`ProjEntry.typeAt`), value for value — the two memoized walks each
+diff --git a/ConLeche/Verify/Cached/SimC.lean b/ConLeche/Verify/Cached/SimC.lean
+index 76ddf59a1f0f5265201e59db33576fa0cc404bb8..c34204c9d8c49203e2184008b5065a0f7df5177d 100644
+--- a/ConLeche/Verify/Cached/SimC.lean
++++ b/ConLeche/Verify/Cached/SimC.lean
+@@ -239,8 +239,8 @@ legs are `RelC` and its keys are trees.
+ The memo clauses are *functions of their keys*, so a `beq` collision,
+ which pins the stored key to the query, preserves them. -/
+ structure CSOK (mode : CheckMode) (eager : Bool) (env : Env) (s : CState) : Prop where
+-  constTy : ∀ n us i, s.constTyAt[(n, us)]? = some i → ∃ ci,
+-    env.find? n = some ci ∧
++  constTy : ∀ n us i, s.constTyAt[Expr.const n us]? = some i → ∃ ci,
++    env.find? n = some ci ∧ us.length = ci.toConstantVal.levelParams.length ∧
+     RelC i (ci.toConstantVal.type.instantiateLevelParams
+       ci.toConstantVal.levelParams us)
+   constVal : ∀ n us i, s.constValAt[(n, us)]? = some i → ∃ cv v h,
+diff --git a/ConLeche/Verify/Cached/SimCEff.lean b/ConLeche/Verify/Cached/SimCEff.lean
+index b6909bf0542cbe35fccb4ba14c0ceece75533b53..f6a447ad0642efdee64d3c4eb33db4ae90518354 100644
+--- a/ConLeche/Verify/Cached/SimCEff.lean
++++ b/ConLeche/Verify/Cached/SimCEff.lean
+@@ -350,24 +350,20 @@ section CacheFill
+ 
+ variable {s₀ : CState}
+ 
+-theorem CSOK.constTy_hit {s : CState} {n : Name} {us : List Level} {ci : ConstantInfo}
+-    (hfind : env.find? n = some ci) (hs : CSOK mode eager env s)
+-    (hne : s.constTyAt[(n, us)]? ≠ none) :
+-    s.constTyAt[(n, us)]? =
+-      some (ci.toConstantVal.type.instantiateLevelParams ci.toConstantVal.levelParams us) := by
+-  obtain ⟨i, hl⟩ := Option.ne_none_iff_exists'.mp hne
+-  obtain ⟨ci', hfind', hrel⟩ := hs.constTy n us i hl
+-  rw [hfind] at hfind'; cases hfind'; rw [hl, hrel.erase]
+-
+ theorem CSOK.constTy_insert {s : CState} {n : Name} {us : List Level} {ci : ConstantInfo}
+-    (hfind : env.find? n = some ci) (hs : CSOK mode eager env s) :
+-    CSOK mode eager env { s with constTyAt := (s.constTyAt.insert (n, us)
++    (hfind : env.find? n = some ci) (harity : us.length = ci.toConstantVal.levelParams.length)
++    (hs : CSOK mode eager env s) :
++    CSOK mode eager env { s with constTyAt := (s.constTyAt.insert (.const n us)
+       (ci.toConstantVal.type.instantiateLevelParams ci.toConstantVal.levelParams us)) } :=
+   { hs with
+     constTy := fun n' us' => HashMap.insert_backed
+-      (P := fun k i => ∃ ci, env.find? k.1 = some ci ∧
+-        RelC i (ci.toConstantVal.type.instantiateLevelParams ci.toConstantVal.levelParams k.2))
+-      (i := (n, us)) (fun k v => hs.constTy k.1 k.2 v) ⟨ci, hfind, RelC.refl _⟩ (n', us') }
++      (P := fun (k : Expr) (i : Expr) => match k with
++        | .const n us => ∃ ci, env.find? n = some ci ∧ us.length = ci.toConstantVal.levelParams.length ∧
++            RelC i (ci.toConstantVal.type.instantiateLevelParams ci.toConstantVal.levelParams us)
++        | _ => True)
++      (i := .const n us)
++      (fun k v h => by cases k <;> first | exact True.intro | exact hs.constTy _ _ v h)
++      ⟨ci, hfind, harity, RelC.refl _⟩ (.const n' us') }
+ 
+ /-- The stored type of a constant at levels `us` (a dummy where there is
+ no constant). -/
+@@ -376,16 +372,52 @@ no constant). -/
+   | some ci => ci.toConstantVal.type.instantiateLevelParams ci.toConstantVal.levelParams us
+   | none => .bvar 0
+ 
+-/-- `constTyAtM` under the index of `env`, at a stored constant: the
+-level-instantiated stored type. -/
++theorem CSOK.constTy_hit {s : CState} {n : Name} {us : List Level} {i : Expr}
++    (hs : CSOK mode eager env s) (hl : s.constTyAt[Expr.const n us]? = some i) :
++    i = constTyOf env n us ∧
++      ∃ ci, env.find? n = some ci ∧ us.length = ci.toConstantVal.levelParams.length := by
++  obtain ⟨ci, hfind, harity, hrel⟩ := hs.constTy n us i hl
++  exact ⟨by simpa only [constTyOf, hfind] using hrel.erase, ci, hfind, harity⟩
++
++theorem CSOK.constTy_arity_of_hit {s : CState} {n : Name} {us : List Level} {i : Expr}
++    (hs : CSOK mode eager env s) (hl : s.constTyAt[Expr.const n us]? = some i) :
++    ∃ ci, env.find? n = some ci ∧ us.length = ci.toConstantVal.levelParams.length :=
++  (hs.constTy_hit hl).2
++grind_pattern [conleche_grind] CSOK.constTy_arity_of_hit =>
++  CSOK mode eager env s, s.constTyAt[Expr.const n us]?, some i
++
++/-- A strict read checks arity on a miss. Every hit carries that check in
++the cache invariant. -/
++theorem cachedConstTypeM_spec (hs : CSOK mode eager env s₀) (strict : Bool) (n : Name) (us : List Level) :
++    ⦃fun s => s = s₀⦄ cachedConstTypeM strict (mkFEnv env) (.const n us)
++    ⦃fun t s' => CSOK mode eager env s' ∧ t = constTyOf env n us ∧
++      (strict = true → ∃ ci, env.find? n = some ci ∧ us.length = ci.toConstantVal.levelParams.length); ⊤⦄ := by
++  cases strict <;>
++    sym only [conleche_grind, constTyOf, CSOK.constTy_hit, CSOK.constTy_insert] =>
++      vcgen [cachedConstTypeM, instLevelParamsM] <;> finish
++
++theorem strictConstTypeM_spec (hs : CSOK mode eager env s₀) (key : Expr) :
++    ⦃fun s => s = s₀⦄ cachedConstTypeM true (mkFEnv env) key
++    ⦃fun t s' => CSOK mode eager env s' ∧
++      (∃ n us ci, key = .const n us ∧ env.find? n = some ci ∧
++        us.length = ci.toConstantVal.levelParams.length ∧ t = constTyOf env n us); ⊤⦄ := by
++  refine triple_iff_run.mpr fun t s' hr => ?_
++  cases key <;> try
++    (change @Except.error CheckError _ _ = .ok (t, s') at hr
++     exact nomatch hr)
++  case const n us =>
++    obtain ⟨hs', ht, harity⟩ := triple_iff_run.mp (cachedConstTypeM_spec hs true n us) t s' hr
++    obtain ⟨ci, hfind, hlevels⟩ := harity rfl
++    exact ⟨hs', n, us, ci, rfl, hfind, hlevels, ht⟩
++
++/-- An internal read also returns the level-instantiated stored type. -/
+ theorem constTyAtM_spec (hs : CSOK mode eager env s₀) (nI n : Name) (us : List Level)
+-    (hfind : (env.find? n).isSome = true) :
++    (_hfind : (env.find? n).isSome = true) :
+     ⦃fun s => s = s₀⦄ constTyAtM (mkFEnv env) nI n us
+     ⦃fun t s' => CSOK mode eager env s' ∧ t = constTyOf env n us; ⊤⦄ := by
+-  obtain ⟨ci, hci⟩ := Option.isSome_iff_exists.mp hfind
+-  sym only [conleche_grind, constTyOf, CSOK.constTy_hit (mode := mode) (eager := eager) hci,
+-      CSOK.constTy_insert hci] =>
+-    vcgen [constTyAtM, instLevelParamsM] <;> finish
++  refine triple_iff_run.mpr fun t s' hr => ?_
++  obtain ⟨hs', ht, _⟩ := triple_iff_run.mp (cachedConstTypeM_spec hs false n us) t s' hr
++  exact ⟨hs', ht⟩
+ 
+ theorem CSOK.constVal_hit {s : CState} {n : Name} {us : List Level}
+     {cv : ConstantVal} {v : Expr} {hint : ReducibilityHint}

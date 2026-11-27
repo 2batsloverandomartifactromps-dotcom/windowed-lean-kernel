@@ -15,7 +15,10 @@ DEP = LAKE / "packages/con-leche"
 PATCH = ROOT / "patches/con-leche.patch"
 # Exact contents installed by the previous release on this dependency revision.
 PREVIOUS_BLOBS = {
-    "ConLeche/Cached/ExprOpsC.lean": {"c8e59c70bc06d7dfe6bdbddddeededed3f4ed1ff"},
+    "ConLeche/Cached/ExprOpsC.lean": {
+        "c8e59c70bc06d7dfe6bdbddddeededed3f4ed1ff", "8e0ae8035a62a38ee0875308630f6b38f908c376",
+    },
+    "ConLeche/Cached/StateC.lean": {"bbed77a36e27201a79fcb5c643aa0f9aec954e9d"},
 }
 
 

@@ -20,7 +20,10 @@ flat=(WindowKernel.extend WindowKernel.checkPreparedIO WindowKernel.checkPrepare
        ConLeche.Expr.beqMemo_iff ConLeche.FBase.find_eq_fused ConLeche.FBase.findTable_eq_fused
        ConLeche.FEnv.contains_eq ConLeche.Cached.recordJob_eq_noInstall
        ConLeche.Expr.instantiateRevRange_spec ConLeche.Expr.allLevelParamsDefinedC_spec
-       ConLeche.Cached.constsResolveFC_spec)
+       ConLeche.Cached.constsResolveFC_spec ConLeche.Cached.matchesRevDomain_spec
+       ConLeche.Cached.reuseRevDomainM_spec ConLeche.Cached.Runs.defeq_refl
+       ConLeche.Cached.unfoldDefinitionI_eq_known ConLeche.Cached.cachedConstTypeM_spec
+       ConLeche.Cached.strictConstTypeM_spec ConLeche.Cached.CSOK.constTy_arity_of_hit)
 graph=(WindowGraph.checkModuleG_accept WindowGraph.checkAllG_covers WindowGraph.checkAllOfPath_models)
 audit() {
 local module=$1
