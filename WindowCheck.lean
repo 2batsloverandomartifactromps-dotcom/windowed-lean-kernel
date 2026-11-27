@@ -1,6 +1,8 @@
 import WindowKernel
 import LiveRoots
 import WindowScan
+import WindowInputs
+import Lean.Data.Json
 import ConLeche.Driver.Run
 import ConLeche.Frontend.Prelude
 import ConLeche.Verify.Cached.Justify
@@ -138,16 +140,29 @@ private def readWindow (h : IO.FS.Handle) (plan : System.FilePath) (w size line 
   let st ← IO.ofExcept (retire parsed (← IO.FS.readBinFile (plan / s!"{w}.plan")))
   return (next, st, records)
 
-private def checkSolution (sol plan : System.FilePath) (workers : Nat) : IO Finished := do
-  let sizesFile := (← IO.FS.readFile (plan / "sizes")).trimAscii
-  let sizes ← sizesFile.toString.splitOn "\n" |>.mapM fun s =>
-    match s.toNat? with
-    | some n => pure n
-    | none => throw (IO.userError "invalid window size")
+private structure SolutionAnchor where
+  windows : Nat
+  cert : Certified
+
+private structure CheckedSolution where
+  finished : Finished
+  anchor : Option SolutionAnchor
+
+/-- Reconstruct parser state from the matching prefix, then extend its certificate
+with the newly checked windows. The declaration arrays stay local to each window. -/
+private def checkSolution (sol plan : System.FilePath) (workers : Nat)
+    (sizes : List Nat) (keep : Option Nat := none) (resume : Option SolutionAnchor := none) :
+    IO CheckedSolution := do
   let h ← IO.FS.Handle.mk sol .read
   let total := sizes.length
+  let initial := resume.getD ⟨0, WindowKernel.empty⟩
+  let skip := initial.windows
+  if let some anchor := keep then
+    unless skip ≤ anchor && anchor ≤ total do throw (IO.userError "invalid anchor window count")
   let mut st : InputTables := {}
-  let mut cert := WindowKernel.empty
+  let mut cert := initial.cert
+  let mut kept := if keep == some skip then some initial else none
+  let mut replayed := 0
   let mut readMs := 0
   let mut prepareMs := 0
   let mut checkMs := 0
@@ -158,29 +173,39 @@ private def checkSolution (sol plan : System.FilePath) (workers : Nat) : IO Fini
     let (next, fresh, records) ← readWindow h plan w size line (w+1 == total) st
     st := fresh
     let readAt ← IO.monoMsNow
-    let prepared := prepare cert records
-    -- Both lists, including their tails, live until this one-shot CLI compares
-    -- the challenge. Earlier workers have joined, and this batch has not started.
-    Driver.markShared prepared.env.consts
-    Driver.markShared prepared.env.tables
-    let indexedAt ← IO.monoMsNow
-    cert ← checkPreparedIO records prepared workers
     readMs := readMs + (readAt - start)
-    prepareMs := prepareMs + (indexedAt - readAt)
-    checkMs := checkMs + ((← IO.monoMsNow) - indexedAt)
+    if w < skip then
+      replayed := replayed + records.size
+      if w+1 == skip && replayed != cert.count then
+        throw (IO.userError "cached declaration count does not match the replayed prefix")
+    else
+      let prepared := prepare cert records
+      if keep.isNone then
+        -- These references can live until process exit in the one-shot checker.
+        Driver.markShared prepared.env.consts
+        Driver.markShared prepared.env.tables
+      let indexedAt ← IO.monoMsNow
+      let checked ← checkPreparedExtensionIO records prepared workers
+      cert := checked.certified
+      prepareMs := prepareMs + (indexedAt - readAt)
+      checkMs := checkMs + ((← IO.monoMsNow) - indexedAt)
     line := next
     w := w+1
+    if keep == some w && w != skip then
+      kept := some ⟨w, cert⟩
     if w == 1 || w % 25 == 0 || w == total then
-      IO.eprintln s!"window {w}/{total}, checked {cert.count} declarations, {st.carried.size} carried expression IDs"
+      let progress := if w ≤ skip then s!"replayed {replayed}" else s!"checked {cert.count}"
+      IO.eprintln s!"window {w}/{total}, {progress} declarations, {st.carried.size} carried expression IDs"
   if (← IO.getEnv "WINDOW_PROFILE") == some "1" then
     IO.eprintln s!"solution phase ms: read+retire={readMs} index+mark={prepareMs} check={checkMs}"
   unless (← h.read 1).isEmpty do throw (IO.userError "plan ends before the solution")
-  return cert.finish
+  return ⟨cert.finish, kept⟩
 
-private def compareChallenge (s : Finished) (raw : Array Declaration) :
+private def compareChallenge (s : Finished) (raw : Array Declaration) (persistent : Bool) :
     IO (PLift ((checkDeclsWith .verified pins limit raw (some s.env)).isOk = true)) := do
   let side := sideRecords (some s.env) raw
-  let jobs ← Driver.Jobs.build side (some s.env)
+  let jobs ← if persistent then Driver.Jobs.build side (some s.env)
+    else pure ⟨(buildIndex side).freeze, rfl, solutionOf (some s.env) side, rfl⟩
   let t ← IO.monoMsNow
   let result ← Driver.checkDeclsIO .verified limit (← IO.getStderr) .off t t t 4 jobs
     (sideRecords_idem _ _)
@@ -201,13 +226,14 @@ structure Receipt (bytes : ByteArray) where
   sound : ∃ parsed, parseBytes bytes = .ok parsed ∧
     ∀ (V : Type u) [SetTheory V], ∃ model, IsModel V model (· ∈ constantsOf parsed.decls.toList)
 
-def verifyFinishedBytes (cert : Finished) (bytes : ByteArray) : IO (Receipt.{u} bytes) := do
+private def verifyFinishedBytesWith (cert : Finished) (bytes : ByteArray) (persistent : Bool) :
+    IO (Receipt.{u} bytes) := do
   match hp : parseBytes bytes with
   | .error (e, k) => throw (IO.userError s!"challenge at line {k}: {e}")
   | .ok c =>
     let pre ← IO.ofExcept (builtinPreludeE.mapError (fun e => toString e.1))
     let records := preparePrelude pre c.decls
-    let ⟨pass⟩ ← compareChallenge cert records
+    let ⟨pass⟩ ← compareChallenge cert records persistent
     let targets := records.filterMap fun d =>
       if (justifiable (sideRecord d)).isSome then some (declCLabel d) else none
     return ⟨c.decls.size, targets, by
@@ -219,15 +245,126 @@ def verifyFinishedBytes (cert : Finished) (bytes : ByteArray) : IO (Receipt.{u} 
       exact mem_constantsOf.2 ⟨d, Array.mem_toList_iff.2
         (mem_preparePrelude (pre := pre) (Array.mem_toList_iff.1 hd)), hc⟩⟩
 
+def verifyFinishedBytes (cert : Finished) (bytes : ByteArray) : IO (Receipt.{u} bytes) :=
+  verifyFinishedBytesWith cert bytes true
+
 def verifyBytes (cert : Certified) (bytes : ByteArray) : IO (Receipt.{u} bytes) :=
   verifyFinishedBytes cert.finish bytes
 
+/-- The private worker keeps one checked prefix, the whole solution's ordered
+environment, and the snapshot from which they were checked. -/
+private structure ResidentSolution where
+  dir : System.FilePath
+  input : WindowInputs.Snapshot
+  checked : CheckedSolution
+
+private structure WorkerRequest where
+  challenge : System.FilePath
+  solution : System.FilePath
+  plan : System.FilePath
+  refresh : Bool
+  windows : Option Nat
+
+private def WorkerRequest.parse (line : String) : Except String WorkerRequest := do
+  let json ← Lean.Json.parse line
+  let challenge := System.FilePath.mk (← json.getObjValAs? String "challenge")
+  let solution := System.FilePath.mk (← json.getObjValAs? String "solution")
+  let plan := System.FilePath.mk (← json.getObjValAs? String "plan")
+  unless challenge.isAbsolute && solution.isAbsolute && plan.isAbsolute do
+    throw "worker requires absolute paths"
+  let mode ← json.getObjValAs? String "mode"
+  unless mode == "auto" || mode == "full" do
+    throw "invalid worker mode"
+  let windows ← match json.getObjVal? "windows" with
+    | .ok value => Lean.fromJson? value
+    | .error _ => pure none
+  return ⟨challenge, solution, plan, mode == "full", windows⟩
+
+private def removeSnapshot (dir : System.FilePath) : IO Unit := do
+  if ← dir.pathExists then IO.FS.removeDirAll dir
+
+private def removePrevious (previous : Option ResidentSolution) : IO Unit :=
+  previous.forM fun old => removeSnapshot old.dir
+
+/-- Keep byte matching and certificate use inside the worker. The client selects
+either automatic reuse or a full refresh. -/
+private def selectSolution (request : WorkerRequest) (workers : Nat)
+    (previous : Option ResidentSolution) (freshDir : System.FilePath) :
+    IO (ResidentSolution × Nat) := do
+  let prior := previous.bind fun old =>
+    old.checked.anchor.map fun anchor => (old.input, anchor.windows)
+  match ← WindowInputs.select prior request.solution request.plan freshDir
+      request.refresh request.windows with
+  | .hit =>
+    let some old := previous | throw (IO.userError "no checked solution to reuse")
+    return (old, old.checked.finished.count)
+  | .resume snap =>
+    let some old := previous | throw (IO.userError "no checked prefix to resume")
+    let some anchor := old.checked.anchor | throw (IO.userError "no checked prefix to resume")
+    removeSnapshot old.dir
+    let keep := WindowInputs.anchorFor snap.sizes request.windows
+    let reused := anchor.cert.count
+    let checked ← checkSolution snap.solution snap.plan workers snap.sizes (some keep) (some anchor)
+    return (⟨freshDir, snap, checked⟩, reused)
+  | .full snap =>
+    removePrevious previous
+    let keep := WindowInputs.anchorFor snap.sizes request.windows
+    let checked ← checkSolution snap.solution snap.plan workers snap.sizes (some keep)
+    return (⟨freshDir, snap, checked⟩, 0)
+
+private def WorkerRequest.run (request : WorkerRequest) (workers : Nat)
+    (previous : Option ResidentSolution) (freshDir : System.FilePath) :
+    IO (Lean.Json × ResidentSolution) := do
+  let (solution, reused) ← selectSolution request workers previous freshDir
+  let cert := solution.checked.finished
+  let receipt ← verifyFinishedBytesWith.{0} cert (← IO.FS.readBinFile request.challenge) false
+  let anchorWindows := (solution.checked.anchor.map (·.windows)).getD 0
+  return (Lean.Json.mkObj [
+    ("ok", Lean.toJson true),
+    ("count", Lean.toJson cert.count),
+    ("challengeCount", Lean.toJson receipt.count),
+    ("targets", Lean.toJson receipt.targets),
+    ("reused", Lean.toJson reused),
+    ("anchorWindows", Lean.toJson anchorWindows)], solution)
+
+private def respond (line : String) (workers : Nat) (freshDir : System.FilePath)
+    (state : IO.Ref (Option ResidentSolution)) : IO Lean.Json := do
+  let previous ← state.get
+  state.set none
+  let oldDir := previous.map (·.dir)
+  try
+    let request ← IO.ofExcept (WorkerRequest.parse line)
+    let (reply, solution) ← request.run workers previous freshDir
+    state.set (some solution)
+    return reply
+  catch error =>
+    oldDir.forM removeSnapshot
+    removeSnapshot freshDir
+    return Lean.Json.mkObj [("ok", Lean.toJson false), ("message", Lean.toJson (toString error))]
+
+private partial def workerLoop (input output : IO.FS.Stream) (workers : Nat)
+    (root : System.FilePath) (state : IO.Ref (Option ResidentSolution)) (request : Nat) :
+    IO UInt32 := do
+  let line ← input.getLine
+  if line.isEmpty then return 0
+  let reply ← respond line workers (root / s!"request-{request}") state
+  output.putStrLn reply.compress
+  output.flush
+  workerLoop input output workers root state (request+1)
+
+private def worker (workers : Nat) : IO UInt32 := do
+  let input ← IO.getStdin
+  let output ← IO.getStdout
+  let state ← IO.mkRef none
+  IO.FS.withTempDir fun root => workerLoop input output workers root state 0
+
 def main (args : List String) : IO UInt32 := do
+  let workers := max 1 (((← IO.getEnv "LEAN_NUM_THREADS").bind String.toNat?).getD 4)
+  if args == ["--worker"] then return ← worker workers
   let [challenge, solution, plan] := args | do
     IO.eprintln "usage: window-check CHALLENGE.ndjson SOLUTION.ndjson PLAN_DIR"
     return 2
-  let workers := ((← IO.getEnv "LEAN_NUM_THREADS").bind String.toNat?).getD 4
-  let cert ← checkSolution solution plan (max 1 workers)
+  let cert := (← checkSolution solution plan workers (← WindowInputs.readSizes plan)).finished
   let receipt ← verifyFinishedBytes.{0} cert (← IO.FS.readBinFile challenge)
   IO.println s!"accepted {cert.count} solution declarations and {receipt.count} challenge declarations"
   for name in receipt.targets do IO.println s!"justified {name}"

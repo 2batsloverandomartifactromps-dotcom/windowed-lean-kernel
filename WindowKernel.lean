@@ -17,16 +17,31 @@ private theorem appendRun {xs ys : List Declaration} {p q r : Nat × FEnv}
   | nil => exact h'
   | cons step _ ih => exact .cons step (ih h')
 
+/-- The index, environment, and verifier run for a particular declaration prefix.
+This relation remains in `Prop` so its declaration history is erased. -/
+def ChecksPrefix (count : Nat) (index : StreamIndex) (env : Env) (xs : Array Declaration) : Prop :=
+  count = xs.size ∧ index = buildIndex xs ∧ env = streamEnv xs.toList ∧ NodupNames env ∧
+    Run xs.toList (0, mkFEnv Env.empty) (count, mkFEnv env)
+
 structure Certified where
   count : Nat
   index : StreamIndex
   env : Env
-  history : ∃ xs : Array Declaration, count = xs.size ∧ index = buildIndex xs ∧
-    env = streamEnv xs.toList ∧ NodupNames env ∧
-    Run xs.toList (0, mkFEnv Env.empty) (count, mkFEnv env)
+  history : ∃ xs, ChecksPrefix count index env xs
+
+abbrev Certified.checks (s : Certified) : Array Declaration → Prop :=
+  ChecksPrefix s.count s.index s.env
 
 def empty : Certified :=
   ⟨0, {}, Env.empty, #[], rfl, rfl, rfl, by simp [NodupNames, Env.empty], .nil _⟩
+
+theorem empty_checks : empty.checks #[] := by
+  exact ⟨rfl, rfl, rfl, by simp [empty, NodupNames, Env.empty], .nil _⟩
+
+/-- A checked batch extends the very prefix certified by its input. -/
+structure Extension (s : Certified) (batch : Array Declaration) where
+  certified : Certified
+  checksAppend : ∀ {xs}, s.checks xs → certified.checks (xs ++ batch)
 
 abbrev Passed (ix : FrozenIndex) (offset : Nat) (batch : Array Declaration) (i : Nat) :=
   ∀ hi : i < batch.size,
@@ -104,38 +119,46 @@ def prepare (s : Certified) (batch : Array Declaration) : Prepared s batch :=
         (g₂ := fun e d => e.pushDelta (declConstants d) (declTables d))
         (fun _ d => by simp [install, declConstantsC_eq, declTablesC_eq])).symm⟩
 
+private theorem commitChecks {s : Certified} (batch : Array Declaration) (p : Prepared s batch)
+    (passes : ∀ i, 0 ≤ i → i < batch.size → Passed p.index.freeze p.offset batch i)
+    {xs : Array Declaration} (history : s.checks xs) :
+    ChecksPrefix (p.offset + batch.size) p.index p.env (xs ++ batch) := by
+  obtain ⟨hc, hix, he, hnd, hrun⟩ := history
+  have offset := p.offset_eq.trans hc
+  have ii : p.index = buildIndex (xs ++ batch) := by simp [p.index_eq, hix, buildIndex]
+  have ee : p.env = streamEnv (xs ++ batch).toList := by
+    simp [p.env_eq, he, streamEnv, List.foldl_append]
+  have jobs : ∀ k (hk : k < (xs ++ batch).size), xs.size ≤ k →
+      recordJob .verified pins limit none (buildIndex (xs ++ batch)).freeze k (xs ++ batch)[k] = .ok () := by
+    intro k hk hle
+    have hk' : k-xs.size < batch.size := by simp at hk; omega
+    have hp := passes (k-xs.size) (Nat.zero_le _) hk' hk'
+    simpa [ii, offset, Nat.add_sub_of_le hle, Array.getElem_append_right hle] using hp
+  have ht : (xs ++ batch).toList.take xs.size = xs.toList := by simp
+  obtain ⟨fe, hbatch, chain, hfe⟩ := jobs_run_from (s := xs.size)
+    (by rw [ht, ← he]; exact hnd) jobs (xs ++ batch).size (by simp) (Nat.le_refl _)
+  rw [List.take_of_length_le (by simp)] at hbatch hfe
+  have hdrop : (xs ++ batch).toList.drop xs.size = batch.toList := by simp
+  rw [ht, hdrop, hfe, ← ee, ← he, ← hc, Array.size_append, ← hc] at hbatch
+  have nd := chain.2.2.1 (ht ▸ he ▸ hnd)
+  refine ⟨by simp [offset], ii, ee, ?_, ?_⟩
+  · rw [hfe] at nd
+    change NodupNames (streamEnv (xs ++ batch).toList) at nd
+    rwa [ee]
+  · simpa [p.offset_eq] using appendRun hrun hbatch
+
 private def commit {s : Certified} (batch : Array Declaration) (p : Prepared s batch)
     (passes : ∀ i, 0 ≤ i → i < batch.size → Passed p.index.freeze p.offset batch i) :
-    Certified :=
-  ⟨p.offset + batch.size, p.index, p.env, by
-    obtain ⟨xs, hc, hix, he, hnd, hrun⟩ := s.history
-    have offset := p.offset_eq.trans hc
-    have ii : p.index = buildIndex (xs ++ batch) := by simp [p.index_eq, hix, buildIndex]
-    have ee : p.env = streamEnv (xs ++ batch).toList := by
-      simp [p.env_eq, he, streamEnv, List.foldl_append]
-    have jobs : ∀ k (hk : k < (xs ++ batch).size), xs.size ≤ k →
-        recordJob .verified pins limit none (buildIndex (xs ++ batch)).freeze k (xs ++ batch)[k] = .ok () := by
-      intro k hk hle
-      have hk' : k-xs.size < batch.size := by simp at hk; omega
-      have hp := passes (k-xs.size) (Nat.zero_le _) hk' hk'
-      simpa [ii, offset, Nat.add_sub_of_le hle, Array.getElem_append_right hle] using hp
-    have ht : (xs ++ batch).toList.take xs.size = xs.toList := by simp
-    obtain ⟨fe, hbatch, chain, hfe⟩ := jobs_run_from (s := xs.size)
-      (by rw [ht, ← he]; exact hnd) jobs (xs ++ batch).size (by simp) (Nat.le_refl _)
-    rw [List.take_of_length_le (by simp)] at hbatch hfe
-    have hdrop : (xs ++ batch).toList.drop xs.size = batch.toList := by simp
-    rw [ht, hdrop, hfe, ← ee, ← he, ← hc, Array.size_append, ← hc] at hbatch
-    have nd := chain.2.2.1 (ht ▸ he ▸ hnd)
-    refine ⟨xs ++ batch, by simp [offset], ii, ee, ?_, ?_⟩
-    · rw [hfe] at nd
-      change NodupNames (streamEnv (xs ++ batch).toList) at nd
-      rwa [ee]
-    · simpa [p.offset_eq] using appendRun hrun hbatch⟩
+    Extension s batch :=
+  let certified : Certified := ⟨p.offset + batch.size, p.index, p.env, by
+    obtain ⟨xs, hx⟩ := s.history
+    exact ⟨xs ++ batch, commitChecks batch p passes hx⟩⟩
+  ⟨certified, fun hx => commitChecks batch p passes hx⟩
 
 def extend (s : Certified) (batch : Array Declaration) (depth : Nat) : Except String Certified := do
   let p := prepare s batch
   let ⟨passes⟩ ← parallelRanges p.index.freeze p.offset batch 0 batch.size depth
-  return commit batch p passes
+  return (commit batch p passes).certified
 
 private structure CheckedRange (P : Nat → Prop) where
   lo : Nat
@@ -157,8 +180,8 @@ private def collectRanges {P : Nat → Prop} (limit : Nat) (lo : Nat) :
 
 /-- Workers claim blocks dynamically. Only a pair of bounds per successful block
 survives at runtime. The checked declarations retain their original index views. -/
-def checkPreparedIO {s : Certified} (batch : Array Declaration) (p : Prepared s batch)
-    (workers : Nat) : IO Certified := do
+def checkPreparedExtensionIO {s : Certified} (batch : Array Declaration) (p : Prepared s batch)
+    (workers : Nat) : IO (Extension s batch) := do
   let ix := p.index.freeze
   let block := 16
   let job (_ : Unit) (k : Nat) : IO (Unit × Except String (CheckedRange (Passed ix p.offset batch))) :=
@@ -170,11 +193,28 @@ def checkPreparedIO {s : Certified} (batch : Array Declaration) (p : Prepared s 
   let ⟨pass⟩ ← IO.ofExcept (collectRanges batch.size 0 ranges)
   return commit batch p pass
 
+@[inline] def checkPreparedIO {s : Certified} (batch : Array Declaration) (p : Prepared s batch)
+    (workers : Nat) : IO Certified := do
+  return (← checkPreparedExtensionIO batch p workers).certified
+
+/-- A certificate for known declarations witnesses their upstream acceptance. -/
+theorem Certified.acceptsPrefix (s : Certified) {ds : Array Declaration} (h : s.checks ds) :
+    checkDecls .verified pins limit ds = .ok s.env ∧ streamEnv ds.toList = s.env := by
+  obtain ⟨_, _, he, _, hrun⟩ := h
+  exact ⟨checkDecls_of_run .verified (justify := none) hrun, he.symm⟩
+
+/-- Reusing a checked prefix and checking one more batch certifies their exact
+concatenation for the upstream checker. -/
+theorem Extension.acceptsAppend {s : Certified} {batch : Array Declaration}
+    (extension : Extension s batch) {xs : Array Declaration} (h : s.checks xs) :
+    checkDecls .verified pins limit (xs ++ batch) = .ok extension.certified.env :=
+  (extension.certified.acceptsPrefix (extension.checksAppend h)).1
+
 /-- A completed sequence of accepted batches witnesses an accepted upstream solution. -/
 theorem accepted (s : Certified) : ∃ ds : Array Declaration,
     checkDecls .verified pins limit ds = .ok s.env ∧ streamEnv ds.toList = s.env := by
-  obtain ⟨ds, _, _, he, _, hrun⟩ := s.history
-  exact ⟨ds, checkDecls_of_run .verified (justify := none) hrun, he.symm⟩
+  obtain ⟨ds, hd⟩ := s.history
+  exact ⟨ds, s.acceptsPrefix hd⟩
 
 /-- The challenge needs only the ordered environment. Discard the solution's
 lookup index before building the challenge-side index. -/
