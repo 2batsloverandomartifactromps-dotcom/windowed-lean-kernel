@@ -377,7 +377,8 @@ private theorem blockIndex {b : ByteArray} {p : USize} {n offset k : Nat}
   exact hfit
 
 @[inline] private def blockByte (b : @& ByteArray) (p : USize) (offset k : Nat) {n : Nat}
-    (h : room b p n.toUSize = true) (hn : n < 4294967296) (hk : offset + k ≤ n) : UInt8 :=
+    (h : room b p n.toUSize = true) (hn : n < 4294967296 := by decide)
+    (hk : offset + k ≤ n := by decide) : UInt8 :=
   b.uget (p + offset.toUSize + k.toUSize) (usizeInBounds b _ (blockIndex h hn hk))
 
 private theorem blockByte_eq (b : ByteArray) (p : USize) (offset k : Nat) {n : Nat}
@@ -386,29 +387,26 @@ private theorem blockByte_eq (b : ByteArray) (p : USize) (offset k : Nat) {n : N
   get_eq_byteAt (blockIndex h hn hk)
 
 @[inline] private def appStart (b : @& ByteArray) (p : USize) (h : room b p 14 = true) : Bool :=
-  let byte := fun (offset k : Nat) (hk : offset + k ≤ 14) =>
-    blockByte b p offset k h (by decide) hk
-  byte 1 1 (by decide) == 97 &&
-  byte 0 0 (by decide) == 123 &&
-    (byte 1 0 (by decide) == 34 && byte 1 2 (by decide) == 112 &&
-     byte 1 3 (by decide) == 112 && byte 1 4 (by decide) == 34 && byte 1 5 (by decide) == 58) &&
-  byte 7 0 (by decide) == 123 &&
-    (byte 8 0 (by decide) == 34 && byte 8 1 (by decide) == 97 && byte 8 2 (by decide) == 114 &&
-     byte 8 3 (by decide) == 103 && byte 8 4 (by decide) == 34 && byte 8 5 (by decide) == 58)
+  -- {"app":{"arg":
+  blockByte b p 1 1 h == 97 &&
+  blockByte b p 0 0 h == 123 &&
+    (blockByte b p 1 0 h == 34 && blockByte b p 1 2 h == 112 &&
+     blockByte b p 1 3 h == 112 && blockByte b p 1 4 h == 34 && blockByte b p 1 5 h == 58) &&
+  blockByte b p 7 0 h == 123 &&
+    (blockByte b p 8 0 h == 34 && blockByte b p 8 1 h == 97 && blockByte b p 8 2 h == 114 &&
+     blockByte b p 8 3 h == 103 && blockByte b p 8 4 h == 34 && blockByte b p 8 5 h == 58)
 
 @[inline] private def appFn (b : @& ByteArray) (p : USize) (h : room b p 6 = true) : Bool :=
-  let byte := fun (offset k : Nat) (hk : offset + k ≤ 6) =>
-    blockByte b p offset k h (by decide) hk
-  byte 0 0 (by decide) == 44 &&
-    (byte 1 0 (by decide) == 34 && byte 1 1 (by decide) == 102 && byte 1 2 (by decide) == 110 &&
-     byte 1 3 (by decide) == 34 && byte 1 4 (by decide) == 58)
+  -- ,"fn":
+  blockByte b p 0 0 h == 44 &&
+    (blockByte b p 1 0 h == 34 && blockByte b p 1 1 h == 102 && blockByte b p 1 2 h == 110 &&
+     blockByte b p 1 3 h == 34 && blockByte b p 1 4 h == 58)
 
 @[inline] private def appId (b : @& ByteArray) (p : USize) (h : room b p 7 = true) : Bool :=
-  let byte := fun (offset k : Nat) (hk : offset + k ≤ 7) =>
-    blockByte b p offset k h (by decide) hk
-  (byte 0 0 (by decide) == 125 && byte 0 1 (by decide) == 44) &&
-    (byte 2 0 (by decide) == 34 && byte 2 1 (by decide) == 105 && byte 2 2 (by decide) == 101 &&
-     byte 2 3 (by decide) == 34 && byte 2 4 (by decide) == 58)
+  -- },"ie":
+  (blockByte b p 0 0 h == 125 && blockByte b p 0 1 h == 44) &&
+    (blockByte b p 2 0 h == 34 && blockByte b p 2 1 h == 105 && blockByte b p 2 2 h == 101 &&
+     blockByte b p 2 3 h == 34 && blockByte b p 2 4 h == 58)
 
 private theorem appStart_sound {b : ByteArray} {p e : USize}
     (hroom : room b p 14 = true) (hbytes : appStart b p hroom = true)
