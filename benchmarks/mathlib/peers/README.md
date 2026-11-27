@@ -1,5 +1,7 @@
 # Fast and low-memory Lean kernels on whole mathlib
 
+The November 27 comparison measures fresh verification with the current Windowed build and two stock con-leche versions, including 1.75 GiB limits and hardware instruction counts. [Current comparison](../upstream/README.md)
+
 The [26 November optimization benchmark](../optimization/README.md) compares the updated windowed checker with the executable measured here.
 
 These runs start with the Arena's Lean 4.36.0 mathlib NDJSON export. Its 6,326,141,213 bytes contain 721,845 declaration records. Each trial requests a full-export check and receives the same four physical cores (logical CPUs 0–3 on a Ryzen 9 9950X3D). The public Arena time column is normalized instruction count. This experiment measures local elapsed time. [Arena workload](https://arena.lean-lang.org/test/mathlib/)

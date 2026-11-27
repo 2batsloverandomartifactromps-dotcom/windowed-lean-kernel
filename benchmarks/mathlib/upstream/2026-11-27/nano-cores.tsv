@@ -1,0 +1,5 @@
+run	core	flags	cpus	status	exit	declarations	cached	failed	wall_s	user_s	system_s	cpu_s	peak_rss_KiB	instructions_user	cycles_user
+1-value	value	--quiet --threads 4 --no-cache	0-3	accepted	0	103835	0	0	2.92	8.57	0.45	9.02	1428708	47298715684	46774607331
+2-term	term	--quiet --threads 4 --no-cache --term-core	0-3	accepted	0	103835	0	0	8.53	31.97	0.22	32.19	841092	377721198549	170297532771
+3-term	term	--quiet --threads 4 --no-cache --term-core	0-3	accepted	0	103835	0	0	8.63	32.24	0.23	32.47	841100	377715764950	171368445490
+4-value	value	--quiet --threads 4 --no-cache	0-3	accepted	0	103835	0	0	2.77	8.51	0.43	8.94	1281316	47315638689	45987329525

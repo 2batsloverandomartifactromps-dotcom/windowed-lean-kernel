@@ -1,0 +1,93 @@
+Shipping window-check, 855289457-byte Arena mathlib prefix, 12 retention windows
+Accepted 98954 solution declarations and 0 challenge declarations
+Perf 7.0.14, cycles:u at 199 Hz, inherited per workload task, sampled instruction pointer
+12770 sample events, 0 lost, summed recorded cycle periods 316405638460
+Elapsed 22.46 seconds including profiler start and shutdown
+Linux affinity 8-11, LEAN_NUM_THREADS=4, LEAN_STACK_SIZE_KB=262144, RLIMIT_STACK=268435456 bytes
+Profiler ran via sudo, checker UID/GID 1000 via setpriv, verified from live /proc
+Prefix extracted from compressed cache, SHA checked, and plan created before profiling
+Regular CLI, header-only challenge, no cgroup memory cap, no explicit file-cache eviction
+Individual and categorized shares use exclusive period-weighted user cycle sample estimates
+Categories use the first matching regex in the rule table below and assign inlined code to its containing symbol
+Runtime code provenance is given by pinned local archive member and headers, and Lean paths are relative to the source workspace
+
+Input and binary hashes
+
+bc764c2bb4d68bd9d24903dd077dfe5a75a7747700ae24ee8b05f257b28bbab3  prefix.ndjson
+0324f76e37292f053a6ad10933b8b46fa57972c690f94c5d616b274866612e27  challenge.ndjson
+1c9e74a217ae491d6a44d30dcffaf35133e1fd7e77b533af8a2775277d5ae00e  window-check
+2a04253acc260acddb7109d89410cf2f752d4aa2b33ec2e5ac7fde4f08261b43  retention
+
+Top 15 symbols
+
+self_cycles_pct	samples	cycle_period	dso	symbol	category
+18.43	2285	58313052263	window-check	lean_dec_ref_cold	Reference counting and object release
+7.72	983	24425314835	window-check	lean_alloc_small_object_core	Allocation and allocator free
+7.21	918	22807168561	window-check	lp_con_x2dleche_ConLeche_Expr_instantiateRevXP___redArg	Expression traversal and structural equality
+5.59	697	17673902014	window-check	mi_free	Allocation and allocator free
+4.94	618	15621471714	window-check	lean_free_object	Reference counting and object release
+4.81	621	15224622809	window-check	lp_con_x2dleche_ConLeche_Expr_beqGoX	Expression traversal and structural equality
+4.26	544	13473762621	window-check	lp_con_x2dleche_ConLeche_Expr_instLevelParamsXP___redArg	Expression traversal and structural equality
+2.42	307	7659972995	window-check	lean::lean_del_core_other(lean_object*, unsigned char, lean_object*)	Reference counting and object release
+2.07	250	6552011832	window-check	lp_con_x2dleche_ConLeche_Expr_app___override	Expression and level construction
+1.97	254	6219873311	window-check	lp_con_x2dleche_ConLeche_Expr_allLevelParamsDefinedXP___redArg	Expression traversal and structural equality
+1.52	202	4823372190	window-check	lp_con_x2dleche_ConLeche_Cached_whnfCoreLoopI	Kernel checking and reduction
+1.34	170	4235116569	window-check	lp_con_x2dleche_ConLeche_Cached_constsResolveFXP	Expression traversal and structural equality
+1.23	156	3877339648	window-check	lp_con_x2dleche_Std_DHashMap_Internal_AssocList_foldlM___at___00__private_Std_Data_DHashMap_Internal_Defs_0__Std_DHashMap_Internal_Raw_u2080_expand_go___at___00Std_DHashMap_Internal_Raw_u2080_expand___at___00Std_DHashMap_Internal_Raw_u2080_insert___at___00ConLeche_Expr_liftLooseBVarsXP_spec__0_spec__1_spec__2_spec__4___redArg	Expression and level memo tables
+1.19	155	3776609529	window-check	lp_con_x2dleche_ConLeche_Expr_getAppFn	Expression traversal and structural equality
+1.18	152	3741028738	window-check	lp_con_x2dleche_ConLeche_Name_decEqPtr	Name comparison and hashing
+
+Grouped sampled cycles
+
+self_cycles_pct	samples	cycle_period	symbols	category
+26.36	3284	83415601878	7	Reference counting and object release
+24.52	3135	77591541273	29	Expression traversal and structural equality
+15.44	1945	48845341787	30	Allocation and allocator free
+10.40	1292	32908726422	87	Kernel checking and reduction
+5.78	737	18279486094	13	Expression and level memo tables
+5.17	649	16363541868	15	Kernel memo tables
+3.46	618	10939302070	122	Other or unresolved
+2.82	347	8938018992	12	Expression and level construction
+2.27	287	7172600589	8	Frozen environment and declaration maps
+1.43	170	4530012213	22	Input scanning, decoding and replay
+1.29	166	4093130166	2	Name comparison and hashing
+0.89	116	2825898852	2	Runtime object marking
+0.16	20	502416819	13	Other hash maps
+0.00	4	19437	1	Memory and string primitives
+
+Grouping rules in priority order
+
+priority	category	regex
+1	Reference counting and object release	^(?:lean_(?:dec_|inc_|free_object)|lean::lean_del_core|lean_del_core)
+2	Allocation and allocator free	^(?:_?mi_|lean_(?:alloc|realloc)|malloc(?:$|@)|calloc(?:$|@)|realloc(?:$|@)|free(?:$|@))
+3	Frozen environment and declaration maps	ConLeche_(?:FBase|PEnv|FEnv|ReadEnv|Env|FrozenEnv|FusedLookup)_
+4	Expression and level memo tables	(?:HashMap|AssocList).*ConLeche_(?:(?:Expr|Level)_|Cached_constsResolveFXP)
+5	Kernel memo tables	(?:HashMap|AssocList).*ConLeche_Cached_(?:whnf|defeq|constTyAtM|infer)
+6	Expression traversal and structural equality	ConLeche_(?:(?:Expr|Level)_(?:instantiate|instLevel|liftLoose|lowerLoose|has|allLevel|beq|occurs|replace|map|eqv|loose|getApp|subst|abstract|decEqPtr|BeqSt|EqPair)|Cached_constsResolveFXP)
+7	Expression and level construction	ConLeche_(?:Expr|Level)_(?:app|bvar|const|fvar|lam|forallE|letE|lit|proj|sort|mdata|succ|max|imax|param|mk|update)
+8	Input scanning, decoding and replay	(?:_WindowScan_|_WindowCheck_\d+__(?:scan|parse|replay|read|decode)|_WindowKernel_(?:blockByte|scan|parse|replay|readWindow|consume|readSlice|LiveRoots_)|ConLeche_Frontend_)
+9	Name comparison and hashing	ConLeche_Name_(?:decEq|beq|cmp|hash)
+10	Runtime object marking	^lean_mark_
+11	Other hash maps	(?:HashMap|AssocList)
+12	Kernel checking and reduction	ConLeche_(?:Cached|Kernel|TypeChecker)_
+13	Memory and string primitives	^(?:__)?(?:memcpy|memmove|memset|memcmp|strlen|strcmp|strncmp)
+14	Other or unresolved	.*
+
+Source evidence for top symbols
+
+rank	readable_symbol	source_evidence
+1	lean_dec_ref_cold	.lake/toolchain/lib/lean/libleanrt.a(object.cpp.o), .lake/toolchain/include/lean/lean.h:731
+2	lean_alloc_small_object_core	.lake/toolchain/lib/lean/libleanrt.a(mimalloc.cpp.o), .lake/toolchain/include/lean/lean.h:515
+3	ConLeche.Expr.instantiateRevXP	.lake/packages/con-leche/ConLeche/Cached/ExprOpsC.lean:770
+4	mi_free	.lake/toolchain/lib/lean/libleanrt.a(mimalloc.cpp.o), .lake/toolchain/include/lean/mimalloc.h:114
+5	lean_free_object	.lake/toolchain/lib/lean/libleanrt.a(object.cpp.o), .lake/toolchain/include/lean/lean.h:601
+6	ConLeche.Expr.beqGoX	.lake/packages/con-leche/ConLeche/Kernel/Expr.lean:1166
+7	ConLeche.Expr.instLevelParamsXP	.lake/packages/con-leche/ConLeche/Cached/ExprOpsC.lean:1163
+8	lean::lean_del_core_other	.lake/toolchain/lib/lean/libleanrt.a(object.cpp.o)
+9	ConLeche.Expr.app generated constructor override	.lake/packages/con-leche/.lake/build/ir/ConLeche/Kernel/Expr.c:3338
+10	ConLeche.Expr.allLevelParamsDefinedXP	.lake/packages/con-leche/ConLeche/Cached/ExprOpsC.lean:2367
+11	ConLeche.Cached.whnfCoreLoopI	.lake/packages/con-leche/ConLeche/Cached/CoreC.lean:1257
+12	ConLeche.Cached.constsResolveFXP	.lake/packages/con-leche/ConLeche/Cached/StateC.lean:608
+13	Std.DHashMap bucket rebuild, specialized for liftLooseBVarsXP	.lake/packages/con-leche/ConLeche/Cached/ExprOpsC.lean:321
+14	ConLeche.Expr.getAppFn	.lake/packages/con-leche/ConLeche/Kernel/ExprOps.lean:849
+15	ConLeche.Name.decEqPtr	.lake/packages/con-leche/ConLeche/Kernel/Name.lean:73

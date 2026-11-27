@@ -23,16 +23,26 @@ measure() {
 }
 printf 'stage\twall_s\tuser_s\tsystem_s\tpeak_rss_KiB\tfs_inputs\tfs_outputs\texit\n' > "$out/phases.tsv"
 case "$kernel" in
-    gruszka|gruszka-one-worker)
+    gruszka|gruszka-one-worker|susz-only)
         workers=4
         if [[ "$kernel" == gruszka-one-worker ]]; then workers=1; fi
-        measure pack "$bin/susz" pack --no-index --threads 4 "$input" "$scratch/proof.susz"
+        packer="$bin/susz"
+        if [[ "$kernel" == susz-only ]]; then packer=${6:-$packer}; fi
+        measure pack "$packer" pack --no-index --threads 4 "$input" "$scratch/proof.susz"
         wc -c < "$scratch/proof.susz" > "$out/susz-size"
-        measure check "$bin/gruszka" "$scratch/proof.susz" "$workers"
+        if [[ "$kernel" == susz-only ]]; then exit 0; fi
+        measure check "${6:-$bin/gruszka}" "$scratch/proof.susz" "$workers"
         grep -Fxq accepted "$out/checker.log"
         ;;
     nano-lean)
-        measure check "$bin/nl-fast" -q -j 4 "$input"
+        measure check "${6:-$bin/nl-fast}" -q -j 4 "$input"
+        ;;
+    con-leche)
+        measure check "${6:-$bin/con-leche}" --verified --jobs="$LEAN_NUM_THREADS" \
+            --compare "$scratch/challenge.ndjson" "$input"
+        grep -Fq '721845 declarations accepted' "$out/checker.log"
+        grep -Fq 'accepted 382 declarations' "$out/checker.log"
+        grep -Fxq 'con-leche: axiom Nat.exists_infinite_primes justified by the solution' "$out/checker.log"
         ;;
     kefir)
         IN="$input" measure check "$bin/kefir" --axiom-policy=allow-all-declared-axioms
@@ -40,8 +50,9 @@ case "$kernel" in
     con-ron)
         measure check "$bin/con-ron" --verified --jobs=4 "$input"
         ;;
-    windowed)
+    windowed|retention-only)
         measure plan "${7:-$project/retention}" "$scratch/plan" 1048576 4194304 < "$input"
+        if [[ "$kernel" == retention-only ]]; then exit 0; fi
         WINDOW_PROFILE=1 measure check "${6:-$project/.lake/build/bin/window-check}" "$scratch/challenge.ndjson" "$input" "$scratch/plan"
         grep -Fxq "accepted 721845 solution declarations and ${WINDOW_BENCH_CLAIMS:-0} challenge declarations" "$out/checker.log"
         ;;

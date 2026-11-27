@@ -1,0 +1,8 @@
+id	kernel	solution_setup_s	index_within_setup_s	solution_check_s	challenge_check_pool_s
+1	pin	13.400	0.300	99.700	0.013
+2	windowed	16.276	1.698	99.236	0.012
+3	upstream-tip	9.900	0.200	95.400	0.014
+8	upstream-tip	16.300	0.300	135.600	0.010
+9	windowed	25.384	2.293	119.941	0.011
+10	pin	12.700	0.200	107.800	0.036
+13	windowed	27.865	2.639	128.478	0.026
