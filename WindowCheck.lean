@@ -216,9 +216,9 @@ private def scanRows (tail chunk : @& ByteArray) (stop line : Nat) (st : InputTa
     st.symbols st.base st.recent st.carried
   scanWindow chunk split.toUSize stop.toUSize line tail.size st.symbols st.base st.recent st.carried
 
-private partial def readRows (h : IO.FS.Handle) (remaining line : Nat) (last : Bool)
+private partial def readRows (read : USize → IO ByteArray) (remaining line : Nat) (last : Bool)
     (st : InputTables) (tailBytes : ByteArray := .empty) : IO (Nat × InputTables) := do
-  let chunk ← h.read (min remaining (4*1024*1024)).toUSize
+  let chunk ← read (min remaining (4*1024*1024)).toUSize
   if chunk.isEmpty then throw (IO.userError "truncated solution window")
   let remaining := remaining - chunk.size
   let chunk ← if remaining == 0 && chunk[chunk.size-1]! != 10 then
@@ -227,16 +227,16 @@ private partial def readRows (h : IO.FS.Handle) (remaining line : Nat) (last : B
     else pure chunk
   let endPos := completeEnd chunk chunk.size
   if endPos == 0 then
-    return ← readRows h remaining line last st (tailBytes ++ chunk)
+    return ← readRows read remaining line last st (tailBytes ++ chunk)
   let suffix := chunk.extract endPos chunk.size
   let (next, parsed) ← IO.ofExcept (scanRows tailBytes chunk endPos line st)
   if remaining == 0 then return (next, parsed)
-  readRows h remaining next last parsed suffix
+  readRows read remaining next last parsed suffix
 
-private def readWindow (h : IO.FS.Handle) (readPlan : Nat → IO ByteArray) (w size line : Nat)
+private def readWindow (read : USize → IO ByteArray) (readPlan : Nat → IO ByteArray) (w size line : Nat)
     (last : Bool) (st : InputTables) : IO (Nat × InputTables × Array Declaration) := do
   if size == 0 then throw (IO.userError "empty window")
-  let (next, parsed) ← readRows h size line last st
+  let (next, parsed) ← readRows read size line last st
   let records := parsed.symbols.decls
   let records ← if w == 0 then do
       let pre ← IO.ofExcept (builtinPreludeE.mapError (fun e => toString e.1))
@@ -315,7 +315,7 @@ private structure CheckedSolution where
 
 /-- Continue from a positioned parser checkpoint or reconstruct the parser state
 before extending the certificate. The declaration arrays stay local to each window. -/
-private def checkSolution (h : IO.FS.Handle) (readPlan : Nat → IO ByteArray) (workers : Nat)
+private def checkSolution (read : USize → IO ByteArray) (readPlan : Nat → IO ByteArray) (workers : Nat)
     (sizes : List Nat) (keep : Option Nat := none) (resume : Option SolutionAnchor := none) :
     IO CheckedSolution := do
   let total := sizes.length
@@ -344,7 +344,7 @@ private def checkSolution (h : IO.FS.Handle) (readPlan : Nat → IO ByteArray) (
   if startAt > 0 then IO.eprintln s!"continued parser after window {startAt}"
   for size in sizes.drop startAt do
     let start ← IO.monoMsNow
-    let (next, fresh, records) ← readWindow h readPlan w size line (w+1 == total) st
+    let (next, fresh, records) ← readWindow read readPlan w size line (w+1 == total) st
     st := fresh
     let readAt ← IO.monoMsNow
     readMs := readMs + (readAt - start)
@@ -372,7 +372,7 @@ private def checkSolution (h : IO.FS.Handle) (readPlan : Nat → IO ByteArray) (
       IO.eprintln s!"window {w}/{total}, {progress} declarations, {st.carried.size} carried expression IDs"
   if (← IO.getEnv "WINDOW_PROFILE") == some "1" then
     IO.eprintln s!"solution phase ms: read+retire={readMs} index+mark={prepareMs} check={checkMs}"
-  unless (← h.read 1).isEmpty do throw (IO.userError "plan ends before the solution")
+  unless (← read 1).isEmpty do throw (IO.userError "plan ends before the solution")
   -- Retirement has cleared the current expressions and declarations. Restore
   -- the saved symbols by consuming the final arrays after checking the suffix.
   let anchor := match kept with
@@ -517,13 +517,18 @@ private def selectSolution (request : WorkerRequest) (workers : Nat)
     let parser := if positionedAtAnchor then parser else none
     if parser.isNone then snap.rewind
     let reused := cert.count
-    let checked ← checkSolution snap.solution snap.readPlan workers snap.sizes (some keep)
+    let checked ← checkSolution snap.solution.read snap.readPlan workers snap.sizes (some keep)
       (some ⟨windows, cert, parser⟩)
     return (⟨snap, checked, none⟩, reused)
-  | .full snap =>
+  | .full sizes =>
+    let keep := WindowInputs.anchorFor sizes request.windows
+    let (snap, checked) ← WindowInputs.checkAndSnapshot request.solution request.plan sizes fun read readPlan =>
+      checkSolution read readPlan workers sizes (some keep)
+    return (⟨snap, checked, none⟩, 0)
+  | .fullSnapshot snap =>
     let keep := WindowInputs.anchorFor snap.sizes request.windows
     snap.rewind
-    let checked ← checkSolution snap.solution snap.readPlan workers snap.sizes (some keep)
+    let checked ← checkSolution snap.solution.read snap.readPlan workers snap.sizes (some keep)
     return (⟨snap, checked, none⟩, 0)
 
 private def WorkerRequest.run (request : WorkerRequest) (workers : Nat)
@@ -585,7 +590,7 @@ def main (args : List String) : IO UInt32 := do
   let sizes ← WindowInputs.readSizes plan
   let input ← IO.FS.Handle.mk solution .read
   let readPlan := fun w : Nat => IO.FS.readBinFile (plan / s!"{w}.plan")
-  let cert := (← checkSolution input readPlan workers sizes).finished
+  let cert := (← checkSolution input.read readPlan workers sizes).finished
   let receipt ← verifyFinishedBytes.{0} cert (← IO.FS.readBinFile challenge)
   IO.println s!"accepted {cert.count} solution declarations and {receipt.count} challenge declarations"
   for name in receipt.targets do IO.println s!"justified {name}"

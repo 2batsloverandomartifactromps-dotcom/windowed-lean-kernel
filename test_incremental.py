@@ -8,6 +8,7 @@ from pathlib import Path
 import select
 import struct
 import subprocess
+import sys
 from tempfile import TemporaryDirectory, TemporaryFile
 import time
 
@@ -368,6 +369,40 @@ def test_append_without_lf(fixture):
         agrees_with_fresh(fixture, valid, windows=2)
 
 
+def test_first_snapshot_keeps_raw_bytes(fixture):
+    raw = BASE[:-1]
+    fixture.install(raw)
+    source = fixture.solution
+    fifo = source.with_name("solution.fifo")
+    os.mkfifo(fifo)
+    producer = (
+        "import shutil, sys\n"
+        "with open(sys.argv[1], 'wb', buffering=0) as stream:\n"
+        "    shutil.copyfileobj(sys.stdin.buffer, stream, length=7)\n"
+    )
+    with worker() as send:
+        with source.open("rb") as incoming:
+            writer = subprocess.Popen([sys.executable, "-c", producer, str(fifo)], stdin=incoming)
+            try:
+                fixture.solution = fifo
+                first = successful(send(fixture, windows=2), anchor=2, reuse=0, targets=[1])
+                assert writer.wait(timeout=5) == 0
+            finally:
+                if writer.poll() is None:
+                    writer.kill()
+                    writer.wait()
+        fixture.solution = source
+        # The parser synthesizes a final LF, but the captured solution must
+        # still match the original file byte for byte and reach EOF there.
+        successful(send(fixture, windows=2), anchor=2, reuse=first["count"], challenge_reused=True)
+        source.write_bytes(raw + b"\n")
+        rejected(send(fixture, mode="full", windows=2), "plan ends before the solution")
+        source.write_bytes(raw[:-7])
+        rejected(send(fixture, mode="full", windows=2), "truncated solution window")
+        source.write_bytes(raw)
+        successful(send(fixture, windows=2), anchor=2, reuse=0, challenge_reused=False)
+
+
 def test_shortened_export(fixture):
     fixture.install(BASE + encode([{"in": 5, "str": {"pre": 0, "str": "trailingWindow"}}]))
     with worker() as send:
@@ -423,7 +458,7 @@ def main():
              test_challenge_receipt_size_limit, test_suffix_edit_append_and_error,
              test_prefix_invalidation, test_bad_inputs_and_plan_invalidation,
              test_checkpoint_changes, test_checkpoint_restores_symbol_tables,
-             test_append_without_lf, test_shortened_export, test_cli]
+             test_append_without_lf, test_first_snapshot_keeps_raw_bytes, test_shortened_export, test_cli]
     with TemporaryDirectory() as tmp:
         for test in tests:
             test(Fixture(Path(tmp) / test.__name__))
