@@ -1,0 +1,11 @@
+f3157d890224007ef73573367eaa61b8dff068df259a3aafcf688a351e10a9c1 window-check-before
+ebe7319528f45f13143c8ccfd1834e5dbacb41c4ca4d7a59c99f593b0c0afb7b read-ahead experiment binary
+df265f21befc4dbfd767a0aee25bf7e11eb290a2d348d9b71859635c4e50e7e0 retention
+0324f76e37292f053a6ad10933b8b46fa57972c690f94c5d616b274866612e27 header-only challenge
+7465ad7f44b86a83d628d9588c0f6455df5931bc14bc722dff105a1e529905f6 independent challenge
+f749dfd084fc0727d107c7aaded7d492cebfc0b517cfaa7337d8a7578a6c0dec mathlib.ndjson (verified before benchmarking)
+AMD Ryzen 9 9950X3D, CPU affinity 0-3, LEAN_NUM_THREADS=4, no swap
+d95a9b2733e8e75ad1b6242f58ec1f431052994dc4ed7c2e264759be8d14be56 window-check-after (shipping binary)
+Three solution workers for three-cold-claim. Gruszka uses four workers pre-read and one cold, with a four-worker packer in both.
+5848b827f505d76b1c74a733ee553f4c391d3a3ee65373805c11288d5695a39e gruszka
+091f16b0d8149cee653d0069f2eca90fa2ef4ef781fd5b70390017849e06bb47 susz

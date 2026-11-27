@@ -1,0 +1,12 @@
+rows=112081718 expressions=107037712 windows=104 scratch_bytes=104149928 cross_window_ids=4970670 peak_live_at_boundary=2817591
+window 1/104 submitted, 517888 carried expression IDs
+window 25/104 submitted, 2180120 carried expression IDs
+window 50/104 submitted, 2784436 carried expression IDs
+window 75/104 submitted, 2486765 carried expression IDs
+window 100/104 submitted, 632050 carried expression IDs
+solution phase ms: read+retire=23107 index+mark=1982 check/wait=114427
+con-leche: stats: phases: parse 0.0s (index 0.0s), check 0.0s
+con-leche: stats: check pool: 0.000s wall, 4 workers, 11 records, busy 0.000s (48.0%); tail 0.000s after the last start, 3 busy then, 0.000s worker-time in it (43.3%)
+con-leche: stats: slowest checks: 0.000s inductive Eq (#0); 0.000s inductive Nat (#1); 0.000s inductive Empty (#2); 0.000s inductive Bool (#10); 0.000s inductive And (#9)
+con-leche: stats: peak RSS 1.65 GiB
+accepted 721845 solution declarations and 0 challenge declarations

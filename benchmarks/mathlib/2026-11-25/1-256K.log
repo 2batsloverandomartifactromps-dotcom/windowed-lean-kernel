@@ -1,0 +1,26 @@
+rows=112081718 expressions=107037712 windows=413 scratch_bytes=116715864 cross_window_ids=5067146 peak_live_at_boundary=2818481
+window 1/413, checked 36614 declarations, 517888 carried expression IDs
+window 25/413, checked 72860 declarations, 1091622 carried expression IDs
+window 50/413, checked 105944 declarations, 1535724 carried expression IDs
+window 75/413, checked 142124 declarations, 1932623 carried expression IDs
+window 100/413, checked 176570 declarations, 2207147 carried expression IDs
+window 125/413, checked 205050 declarations, 2425241 carried expression IDs
+window 150/413, checked 238805 declarations, 2603631 carried expression IDs
+window 175/413, checked 273778 declarations, 2730428 carried expression IDs
+window 200/413, checked 308889 declarations, 2792540 carried expression IDs
+window 225/413, checked 345342 declarations, 2808751 carried expression IDs
+window 250/413, checked 382383 declarations, 2764960 carried expression IDs
+window 275/413, checked 421975 declarations, 2648875 carried expression IDs
+window 300/413, checked 465311 declarations, 2461381 carried expression IDs
+window 325/413, checked 511789 declarations, 2179006 carried expression IDs
+window 350/413, checked 564009 declarations, 1790423 carried expression IDs
+window 375/413, checked 620828 declarations, 1277367 carried expression IDs
+window 400/413, checked 686563 declarations, 530005 carried expression IDs
+window 413/413, checked 721845 declarations, 0 carried expression IDs
+con-leche: stats: phases: parse 0.0s (index 0.0s), check 0.0s
+con-leche: stats: check pool: 0.018s wall, 4 workers, 388 records, busy 0.036s (48.4%); tail 0.002s after the last start, 4 busy then, 0.006s worker-time in it (56.6%)
+con-leche: stats: slowest checks: 0.007s def Nat.mod (#220); 0.005s def Nat.div (#270); 0.001s axiom Nat.exists_infinite_primes (#387); 0.000s inductive Monoid (#321); 0.000s theorem Nat.modCore_lt (#249)
+con-leche: stats: peak RSS 1.72 GiB
+accepted 721845 solution declarations and 382 challenge declarations
+justified axiom Nat.exists_infinite_primes
+40542537	<scratch>/plan-1-256K

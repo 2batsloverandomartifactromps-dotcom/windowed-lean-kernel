@@ -1,0 +1,3 @@
+rows=112081718 expressions=107037712 windows=107 scratch_bytes=105204200 cross_window_ids=4983242 peak_live_at_boundary=2817591
+window 1/107, checked 12460 declarations, 176076 carried expression IDs
+uncaught exception: declaration 29102 (inductive Empty): invalid: duplicate declaration Empty

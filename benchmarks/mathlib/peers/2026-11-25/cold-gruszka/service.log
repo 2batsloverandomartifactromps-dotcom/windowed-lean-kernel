@@ -1,0 +1,6 @@
+Running as unit: run-p273623-i167847971.service
+          Finished with result: exit-code
+Main processes terminated with: code=exited, status=137/n/a
+               Service runtime: 16.644s
+             CPU time consumed: 42.938s
+                   Memory peak: 2G (swap: 0B)

@@ -1,0 +1,6 @@
+Running as unit: run-p269849-i167877848.service
+          Finished with result: success
+Main processes terminated with: code=exited, status=0/SUCCESS
+               Service runtime: 26.385s
+             CPU time consumed: 1min 23.550s
+                   Memory peak: 4.9G (swap: 0B)

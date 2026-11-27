@@ -1,0 +1,3 @@
+stage	wall_s	user_s	system_s	peak_rss_KiB	fs_inputs	fs_outputs	exit
+plan	4.95	4.01	0.68	121092	1343080	281496	0
+check	166.43	476.64	3.43	1789440	382168	32	0

@@ -1,0 +1,71 @@
+# Windowed GRH proof checker
+
+This project checks Alpöge’s published Lean proof of RH and GRH for Dirichlet L-functions against the independent five-statement Mathlib challenge. It reads the 61.57 GB solution as a stream. Both passes use the same compressed download. The checker uses con-leche’s verified declaration rules. Andrew Sutherland publishes both inputs and their hashes. [con-leche source](https://github.com/leanprover/con-leche/tree/bc6676101c488e21ce71a317b33905534d497e14) · [Verification files](https://math.mit.edu/~drew/grh/)
+
+## Measured result
+
+The [kernel optimization benchmark](benchmarks/mathlib/optimization/README.md) measures the current checker against the previous executable. The [original whole-mathlib benchmark](benchmarks/mathlib/README.md) includes the peer comparison. The windowed checker verified the complete 6.33 GB library export under a hard 2 GiB limit with cold input files and zero swap.
+
+On 25 November 2026 this machine accepted all 1,468,418 solution declarations and justified all five targets in the 51,692-declaration challenge. The checker peaked at **8.06 GiB RSS**. The entire run, including digest checks, planning, decompression, and theorem comparison, peaked at **9.04 GiB** under a 16 GiB cgroup limit with swap disabled. It took **34 minutes 15 seconds** from cached compressed inputs. [Local verification log](verification.log)
+
+Of 1,065,214,335 expression IDs, 35,609,075 crossed a window boundary. At the busiest boundary the parser retained 14,508,309 lookup entries. The plan used about 274 MiB of disk. GNU time measured 379 MiB peak RSS for the planner executable in a separate pass that produced byte-identical plans.
+
+## Reproduce
+
+In this workspace the pinned compiler is available with `export PATH="$PWD/.lake/toolchain/bin:$PATH"`. The built checker and planner can replay the proof directly.
+
+For a fresh build on 64-bit Linux, use the Lean toolchain in `lean-toolchain`, a C++20 compiler, Make, curl, zstd, GNU time, and Python 3 for the tests.
+
+```sh
+make
+make test
+./replay-grh.sh "$HOME/.cache/window-kernel/grh"
+```
+
+The script checks the compressed and uncompressed SHA-256 digests of both files. It caches the two downloads and removes its temporary challenge, last-use plan, and scratch files after the run. Allow about 10 GB of free disk for downloads and working files, plus space for the Lean toolchain and build. To reproduce the whole-job memory limit on a systemd host with a user manager and cgroup v2, run the built project with
+
+```sh
+systemd-run --user --wait --pipe -p MemoryMax=16G -p MemorySwapMax=0 \
+  -p LimitSTACK=1073741824 "$PWD/replay-grh.sh" "$HOME/.cache/window-kernel/grh"
+```
+
+## What stays in memory
+
+1. The planner scans the NDJSON in windows of 1,048,576 lines. It records the final window that uses each expression ID referenced across a boundary. It groups these uses on disk and reduces one group at a time.
+2. The checker reads up to 4 MiB at a time and carries a partial record across reads. It uses con-leche’s scanner and declaration builders. Recent expression IDs occupy an array. Older IDs occupy sparse 256-ID pages with a bit per possible ID and one expression reference per live ID. A lookup of an evicted ID fails. Expression IDs are consecutive and can never be rebound. Removing a lookup entry allows Lean’s reference counting to reclaim the term when its final parent also releases it.
+3. Workers claim blocks of 16 declarations. Each block runs the verified checks against the prefix visible at each declaration. The kernel checks that the returned ranges cover the batch. The index and ordered environment share installed constants and projection tables. A successful batch contributes checked types, transparent definition bodies, and inductive and reduction information to the index. The checker releases the batch’s declaration records and their opaque proof bodies. Later input references and shared subterms can keep a body alive.
+4. At EOF, the checker releases the solution lookup index and compares the independent challenge with the accumulated solution environment. A missing theorem, a mismatched statement, an unjustified axiom, or an invalid proof prevents acceptance.
+
+The checker finishes each window before decoding the next one. `LEAN_NUM_THREADS` sets the solution worker count and defaults to four. `WINDOW_PROFILE=1` reports the time spent reading and retiring terms, building the index, and checking declarations.
+
+The current implementation retains the name and universe tables and the declaration environment throughout solution replay. Its memory also includes the largest active type-checking computations, the parser window, and the allocator. An expression-ID count measures lookup entries. The size of their reachable term graphs is reflected in the measured peak RSS.
+
+## Formal guarantee
+
+`WindowKernel.Certified.history` carries an erased Lean proof that the cumulative state comes from a successful reference fold. `WindowKernel.extend` and the worker-pool entry point `WindowKernel.checkPreparedIO` establish this invariant after each batch. The proof uses con-leche’s `jobs_run_from` theorem, including visibility for inductive blocks. The compiled state holds the environment and index without retaining the proof history.
+
+`verifyBytes` in `WindowCheck.lean` returns a `Receipt` indexed by the actual challenge bytes. Its `sound` field says that con-leche’s reference parser accepts those bytes and their declarations have a model in any set theory satisfying con-leche’s assumptions. Lean reports only `propext`, `Classical.choice`, and `Quot.sound` for `verifyBytes` and `WindowKernel.challenge_model`. The set-theory interface is an explicit hypothesis of the model theorem.
+
+To inspect the axioms or replay the project’s two Lean modules against their imports, run
+
+```sh
+printf 'import WindowCheck\n#print axioms verifyBytes\n#print axioms WindowKernel.challenge_model\n' | lake env lean --stdin
+(
+  ulimit -s 262144
+  export LEAN_STACK_SIZE_KB=262144 LEAN_NUM_THREADS=1
+  lake env leanchecker --verbose WindowKernel
+  lake env leanchecker --verbose WindowCheck
+)
+```
+
+The solution parser and lifetime planner supply candidate declarations to the verified fold. The mathematical guarantee follows from checking these declarations against the independently parsed challenge. Equivalence of the custom solution parser to the stock parser on every possible input is a separate property. Execution relies on the Lean compiler, runtime, operating system, and hardware. Resource exhaustion yields no successful receipt.
+
+### Independent audit of the checker
+
+Run `./audit-kernel.sh` to export the checker’s own proof terms and replay them with nanoda, an independent Rust implementation of Lean's kernel. The audit includes `WindowKernel.extend`, `WindowKernel.checkPreparedIO`, `WindowKernel.accepted`, `WindowKernel.challenge_model`, and `verifyBytes` with their transitive dependencies. Nanoda must find all five declarations and type-check the export with only `propext`, `Classical.choice`, and `Quot.sound` permitted as axioms. This works without downloading a mathematical proof. [nanoda source](https://github.com/ammkrn/nanoda_lib)
+
+On 25 November 2026 the exported checker and its proofs occupied 739,798,278 bytes (SHA-256 `700dd1dce7ada69e191cfe9e1697e008b7af455b1bb4cb05fb52e3b912e8dfa7`). In a separate local comparison, the windowed checker and the pinned upstream con-leche both checked this file and justified the same `Nat.add_comm` challenge. The windowed checker used 391,120 KiB peak RSS and took 12.44 seconds, plus 0.53 seconds and 59,412 KiB for the preceding planner process. Upstream used 1,173,536 KiB and took 3.33 seconds. These were single runs with warm input files, 16 solution workers, the default window size, and GNU time measuring each process.
+
+## Scope
+
+The solution reader supports the dense expression IDs of the published 3.1.0 export, and prepares the built-in prelude from the first window. Other exports can require a different declaration order. The command starts from an elaborated proof export. A source rebuild and tactic execution are separate workflows.

@@ -1,0 +1,22 @@
+trial	verdict	last_phase	prep_s	check_s	total_s	cpu_s	peak_rss_KiB	cgroup_peak_bytes	swap_peak_bytes	oom_kills
+cold-con-ron	memory limit	check	0.00	19.25	19.25	14.34	2088504	2147483648	0	1
+cold-gruszka	memory limit	check	3.16	13.42	16.58	42.90	2081044	2147483648	0	1
+cold-gruszka-one-worker	accepted	check	5.69	53.63	59.32	60.90	2059968	2147483648	0	0
+cold-kefir	memory limit	check	0.00	258.62	258.62	258.30	2084988	2147483648	0	1
+cold-nano-lean	memory limit	check	0.00	30.39	30.39	22.36	2089304	2147483648	0	1
+cold-windowed	accepted	check	6.68	195.43	202.11	557.25	1772292	2147483648	0	0
+warm-1-con-ron	accepted	check	0.00	102.05	102.05	316.68	4577264	6126174208	0	0
+warm-1-gruszka	accepted	check	1.81	11.75	13.56	46.77	2503484	2902089728	0	0
+warm-1-kefir	accepted	check	0.00	274.20	274.20	273.45	2604892	4358631424	0	0
+warm-1-nano-lean	accepted	check	0.00	22.36	22.36	72.22	5229796	6152167424	0	0
+warm-1-windowed	accepted	check	4.95	166.43	171.38	484.76	1789440	2576203776	0	0
+warm-2-con-ron	accepted	check	0.00	93.34	93.34	290.32	4569236	4689010688	0	0
+warm-2-gruszka	accepted	check	1.95	12.75	14.70	50.33	2530956	2917310464	0	0
+warm-2-kefir	accepted	check	0.00	266.82	266.82	265.51	2604444	2928443392	0	0
+warm-2-nano-lean	accepted	check	0.00	22.01	22.01	70.31	5237308	5612683264	0	0
+warm-2-windowed	accepted	check	4.66	161.54	166.20	473.41	1786252	5162450944	0	0
+warm-3-con-ron	accepted	check	0.00	105.81	105.81	317.91	4557440	5110542336	0	0
+warm-3-gruszka	accepted	check	1.76	11.89	13.65	47.06	2503828	2902491136	0	0
+warm-3-kefir	accepted	check	0.00	261.14	261.14	260.19	2604616	2945589248	0	0
+warm-3-nano-lean	accepted	check	0.00	26.35	26.35	83.53	5229324	5366116352	0	0
+warm-3-windowed	accepted	check	4.56	158.96	163.52	468.86	1766828	1971171328	0	0

@@ -1,0 +1,17 @@
+Original checker, mathlib, four-core affinity, existing plan, 2026-11-26.
+30-second sample taken during solution replay. perf sampled userspace cycles
+at 99 Hz on the checker PID including its threads. Zero lost samples.
+Percentages are exclusive sampled cycles in each symbol, rounded by perf.
+
+22.16%  lean_dec_ref_cold
+ 7.51%  ConLeche.Expr.instLevelParamsXP
+ 5.91%  ConLeche.Expr.instantiateRevXP
+ 4.58%  lean_alloc_small_object_core
+ 3.78%  lean::lean_del_core_other
+ 3.45%  ConLeche.Expr.beqGoX
+ 3.22%  mi_free
+ 2.83%  lean_free_object
+ 2.61%  Std.DHashMap lookup in ConLeche.FBase.find?
+
+Capture: perf record -F 99 -g -e cycles:u -p CHECKER_PID -- sleep 30
+Report:  perf report --stdio --no-children --no-call-graph --sort symbol

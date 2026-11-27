@@ -1,0 +1,6 @@
+Running as unit: run-p757449-i172566319.service
+          Finished with result: success
+Main processes terminated with: code=exited, status=0/SUCCESS
+               Service runtime: 3min 29.263s
+             CPU time consumed: 8min 34.520s
+                   Memory peak: 2G (swap: 0B)

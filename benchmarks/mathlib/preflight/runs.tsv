@@ -1,0 +1,3 @@
+trial	variant	phase	elapsed_s	user_s	system_s	peak_rss_KiB	major_faults	fs_inputs	fs_outputs	exit
+1	upstream	check	38.36	561.45	5.00	5305728	12	0	8	0
+1	default	plan	6.47	5.60	0.85	120700	0	0	8	0

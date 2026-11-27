@@ -1,0 +1,14 @@
+rows=112081718 expressions=107037712 windows=104 scratch_bytes=104149928 cross_window_ids=4970670 peak_live_at_boundary=2817591
+window 1/104, checked 36614 declarations, 517888 carried expression IDs
+window 25/104, checked 173160 declarations, 2180120 carried expression IDs
+window 50/104, checked 304534 declarations, 2784436 carried expression IDs
+window 75/104, checked 459915 declarations, 2486765 carried expression IDs
+window 100/104, checked 678905 declarations, 632050 carried expression IDs
+window 104/104, checked 721845 declarations, 0 carried expression IDs
+con-leche: stats: phases: parse 0.0s (index 0.0s), check 0.0s
+con-leche: stats: check pool: 0.011s wall, 4 workers, 388 records, busy 0.036s (81.8%); tail 0.002s after the last start, 4 busy then, 0.006s worker-time in it (56.2%)
+con-leche: stats: slowest checks: 0.007s def Nat.mod (#220); 0.005s def Nat.div (#270); 0.001s axiom Nat.exists_infinite_primes (#387); 0.000s inductive Monoid (#321); 0.000s theorem Nat.modCore_lt (#249)
+con-leche: stats: peak RSS 1.76 GiB
+accepted 721845 solution declarations and 382 challenge declarations
+justified axiom Nat.exists_infinite_primes
+39766713	<scratch>/tmppbslb0h0/plan-1-1M

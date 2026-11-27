@@ -1,0 +1,12 @@
+lake build window-check
+ℹ [668/880] Replayed ConLeche.Verify.Cached.DiscC4
+info: ConLeche/Verify/Cached/DiscC4.lean:534:2: Try this:
+  [apply] [grind .] for pattern: [PendOK #5 #4 #3 #2 #1 `[[]] #0]
+✔ [2070/2073] Built WindowCheck (2.7s)
+✔ [2072/2073] Built WindowCheck:c.o (2.3s)
+✔ [2073/2073] Built «window-check»:exe (2.3s)
+Build completed successfully (2073 jobs).
+python3 test_replay.py
+all eleven replay checks passed
+lake env lean --run test_live_roots.lean
+packed expression IDs match the reference map

@@ -1,0 +1,104 @@
+"""Exercise the checker across eviction boundaries. Run after building both executables."""
+import json
+from pathlib import Path
+import struct
+import subprocess
+from tempfile import TemporaryDirectory
+
+ROOT = Path(__file__).resolve().parent
+CHECKER = ROOT / ".lake/build/bin/window-check"
+PLANNER = ROOT / "retention"
+
+
+def write(path, rows):
+    path.write_text("".join(json.dumps(r, separators=(",", ":")) + "\n" for r in rows))
+
+
+def binder(kind, index, domain, body):
+    return {"ie": index, kind: {"name": 0, "type": domain, "body": body,
+                                 "binderInfo": "default"}}
+
+
+def main():
+    prefix = [
+        {"meta": {"format": {"version": "3.1.0"}}},
+        {"in": 1, "str": {"pre": 0, "str": "windowIdentity"}},
+        {"ie": 0, "sort": 0}, {"ie": 1, "bvar": 0}, {"ie": 2, "bvar": 1},
+        binder("forallE", 3, 1, 2), binder("forallE", 4, 0, 3),
+    ]
+    proof = prefix + [binder("lam", 5, 1, 1), binder("lam", 6, 0, 5),
+                      {"thm": {"name": 1, "type": 4, "value": 6, "levelParams": []}}]
+    claim = prefix + [{"axiom": {"name": 1, "type": 4, "levelParams": [], "isUnsafe": False}}]
+    with TemporaryDirectory() as tmp:
+        data = Path(tmp)
+        challenge, solution, plan = (data / n for n in ("challenge", "solution", "plan"))
+
+        def setup(rows):
+            write(solution, rows)
+            with solution.open("rb") as source:
+                subprocess.run([PLANNER, plan, "3"], stdin=source, check=True,
+                               stdout=subprocess.DEVNULL)
+
+        def run(ok, message):
+            p = subprocess.run([CHECKER, challenge, solution, plan], capture_output=True, text=True)
+            output = p.stdout + p.stderr
+            assert (p.returncode == 0) == ok and message in output, output
+            if not ok:
+                assert "justified axiom windowIdentity" not in p.stdout
+
+        setup(proof)
+        write(challenge, claim)
+        run(True, "justified axiom windowIdentity")
+        # The theorem's name still matches, but the challenge now asks for ∀ P : Prop, P.
+        write(challenge, prefix + [binder("forallE", 5, 0, 1),
+              {"axiom": {"name": 1, "type": 5, "levelParams": [], "isUnsafe": False}}])
+        run(False, "not justified")
+        write(challenge, claim)
+        # Drop a needed root, then attempt to substitute a different ID for it.
+        (plan / "0.plan").write_bytes(struct.pack("<I", 0))
+        run(False, "evicted expression 0")
+        (plan / "0.plan").write_bytes(struct.pack("<II", 0, 99999))
+        run(False, "retention ID beyond the input")
+        setup(proof[:-1] + [{"thm": {"name": 1, "type": 4, "value": 0, "levelParams": []}}])
+        run(False, "type mismatch")
+        setup(proof[:-1])
+        run(False, "not justified")
+        # A valid prefix and its plan cannot silently accept unconsumed solution bytes.
+        write(solution, proof)
+        run(False, "plan ends before the solution")
+        # Use a longer first window for exports with late prelude declarations.
+        # Check both the offset of the following boundary and the accepted receipt.
+        with solution.open("rb") as source:
+            subprocess.run([PLANNER, plan, "2", "5"], stdin=source, check=True,
+                           stdout=subprocess.DEVNULL)
+        lines = solution.read_bytes().splitlines(keepends=True)
+        sizes = [sum(map(len, lines[lo:hi])) for lo, hi in [(0, 5), (5, 7), (7, 9), (9, 10)]]
+        assert list(map(int, (plan / "sizes").read_text().splitlines())) == sizes
+        run(True, "justified axiom windowIdentity")
+        # A single logical record spanning three reads, followed by short records
+        # and a final record without LF. All bytes belong to the same plan window.
+        original = solution.read_bytes()
+        padded = b" " * (2 * 4 * 1024 * 1024 + 11) + original.rstrip(b"\n")
+        solution.write_bytes(padded)
+        with solution.open("rb") as source:
+            subprocess.run([PLANNER, plan, "100"], stdin=source, check=True,
+                           stdout=subprocess.DEVNULL)
+        run(True, "justified axiom windowIdentity")
+        solution.write_bytes(padded[:-3])
+        run(False, "truncated solution window")
+        # An invalid declaration must be reported before processing a malformed later window.
+        setup(proof[:-1] + [{"thm": {"name": 1, "type": 4, "value": 0, "levelParams": []}}])
+        with solution.open("rb") as source:
+            subprocess.run([PLANNER, plan, "10"], stdin=source, check=True,
+                           stdout=subprocess.DEVNULL)
+        with solution.open("ab") as output:
+            output.write(b"?\n")
+        with (plan / "sizes").open("a") as manifest:
+            manifest.write("2\n")
+        (plan / "1.plan").write_bytes(struct.pack("<I", 0))
+        run(False, "type mismatch")
+    print("all eleven replay checks passed")
+
+
+if __name__ == "__main__":
+    main()

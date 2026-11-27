@@ -1,0 +1,6 @@
+Running as unit: run-p260108-i167877563.service; invocation ID: e5b136eeb8314978aecebd61d6a0c8b0
+          Finished with result: success
+Main processes terminated with: code=exited, status=0/SUCCESS
+               Service runtime: 1min 45.861s
+             CPU time consumed: 5min 17.932s
+                   Memory peak: 4.7G (swap: 0B)

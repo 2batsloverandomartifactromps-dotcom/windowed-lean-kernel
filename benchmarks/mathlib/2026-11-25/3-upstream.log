@@ -1,0 +1,10 @@
+con-leche: stats: phases: parse 4.5s (index 0.3s), check 33.0s
+con-leche: stats: check pool: 32.965s wall, 16 workers, 721845 records, busy 521.211s (98.8%); tail 0.369s after the last start, 16 busy then, 0.320s worker-time in it (5.4%)
+con-leche: stats: slowest checks: 2.033s theorem _private.Mathlib.AlgebraicGeometry.EllipticCurve.Affine.AddSubMap.0.WeierstrassCurve.Affine.Point.sym2x_add_sub_eq_addSubMap_sym2x._proof_1_8 (#376698); 0.542s theorem QuadraticModuleCat.hom_hom_associator (#597621); 0.484s theorem _private.Init.Data.String.Lemmas.Lossy.0.String.fromUTF8Lossy_surrogate_append._proof_1_10 (#716547); 0.440s theorem QuadraticModuleCat.forget₂_map_associator_hom (#663045); 0.411s def QuadraticModuleCat.instMonoidalCategoryStruct (#234273)
+con-leche: stats: peak RSS 5.04 GiB
+con-leche: stats: phases: parse 37.9s (index 0.2s), check 0.0s
+con-leche: stats: check pool: 0.011s wall, 16 workers, 388 records, busy 0.055s (29.3%); tail 0.009s after the last start, 16 busy then, 0.021s worker-time in it (14.5%)
+con-leche: stats: slowest checks: 0.010s def Nat.mod (#220); 0.006s def Nat.div (#270); 0.004s def List.flatten._f (#99); 0.001s axiom Nat.exists_infinite_primes (#387); 0.001s inductive Monoid (#321)
+con-leche: stats: peak RSS 5.04 GiB
+con-leche: accepted 382 declarations, 1 axioms justified by the solution <scratch>/mathlib.ndjson (721845 declarations accepted) (--verified)
+con-leche: axiom Nat.exists_infinite_primes justified by the solution

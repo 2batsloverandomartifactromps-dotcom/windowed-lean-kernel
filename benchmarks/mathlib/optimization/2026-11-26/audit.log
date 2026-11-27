@@ -1,0 +1,5 @@
+ℹ [668/724] Replayed ConLeche.Verify.Cached.DiscC4
+info: ConLeche/Verify/Cached/DiscC4.lean:534:2: Try this:
+  [apply] [grind .] for pattern: [PendOK #5 #4 #3 #2 #1 `[[]] #0]
+Build completed successfully (1384 jobs).
+Checked 40670 declarations with no errors

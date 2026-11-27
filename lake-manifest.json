@@ -1,0 +1,16 @@
+{"version": "1.3.0",
+ "packagesDir": ".lake/packages",
+ "packages":
+ [{"url": "https://github.com/leanprover/con-leche.git",
+   "type": "git",
+   "subDir": null,
+   "scope": "",
+   "rev": "bc6676101c488e21ce71a317b33905534d497e14",
+   "name": "«con-leche»",
+   "manifestFile": "lake-manifest.json",
+   "inputRev": "bc6676101c488e21ce71a317b33905534d497e14",
+   "inherited": false,
+   "configFile": "lakefile.lean"}],
+ "name": "«window-kernel»",
+ "lakeDir": ".lake",
+ "fixedToolchain": false}

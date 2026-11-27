@@ -1,0 +1,8 @@
+window 1/12, checked 36614 declarations, 228762 carried expression IDs
+window 12/12, checked 98954 declarations, 0 carried expression IDs
+con-leche: stats: phases: parse 0.0s (index 0.0s), check 0.0s
+con-leche: stats: check pool: 0.001s wall, 4 workers, 11 records, busy 0.000s (17.8%); tail 0.000s after the last start, 2 busy then, 0.000s worker-time in it (6.6%)
+con-leche: stats: slowest checks: 0.000s inductive Eq (#0); 0.000s inductive Nat (#1); 0.000s inductive And (#9); 0.000s inductive Bool (#10); 0.000s inductive False (#3)
+con-leche: stats: peak RSS 0.59 GiB
+622798677744;;instructions:u;54342834600;100.00;;
+284241037634;;cycles:u;54342834600;100.00;;

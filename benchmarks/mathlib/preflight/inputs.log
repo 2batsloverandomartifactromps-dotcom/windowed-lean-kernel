@@ -1,0 +1,16 @@
+Wed Nov 25 19:33:27 UTC 2026
+Lean (version 4.36.0, x86_64-unknown-linux-gnu, commit 611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9, Release)
+fc4f59e577feb1a4956671bc04ac18aaaf8cd842
+bc6676101c488e21ce71a317b33905534d497e14
+ 112081718 6326141213 <scratch>/mathlib.ndjson
+     14358     791319 <scratch>/challenge.ndjson
+ 112096076 6326932532 total
+f749dfd084fc0727d107c7aaded7d492cebfc0b517cfaa7337d8a7578a6c0dec  <scratch>/mathlib.ndjson
+7465ad7f44b86a83d628d9588c0f6455df5931bc14bc722dff105a1e529905f6  <scratch>/challenge.ndjson
+0f3a5fcd9ab4b55549f1bbb1c1b5e7dd9cade5210673b273f4a6e83392724dc2  .lake/packages/con-leche/.lake/build/bin/con-leche
+f3157d890224007ef73573367eaa61b8dff068df259a3aafcf688a351e10a9c1  .lake/build/bin/window-check
+9f6a3786e6a1157a1bc525e212d9ec1d6299a556c0005d681bc47fdf63ea21ca  retention
+CPU(s):                                  32
+Model name:                              AMD Ryzen 9 9950X3D 16-Core Processor
+Thread(s) per core:                      2
+Core(s) per socket:                      16

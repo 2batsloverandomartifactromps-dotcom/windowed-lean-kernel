@@ -1,0 +1,8 @@
+trial	wall_s	CPU_s	RSS_GiB	check_s	cgroup_GiB	OOM_kills	swap_bytes
+before-warm	188.770	514.260	1.672	180.920	6.598	0	0
+shipped-warm	192.960	580.460	1.676	187.910	1.731	0	0
+peer-warm	24.410	85.060	2.397	21.720	2.707	0	0
+before-cold	317.980	824.080	1.695	305.040	2.000	0	0
+shipped-cold	207.040	595.180	1.637	198.260	2.000	0	0
+three-cold-claim	209.210	514.480	1.624	202.420	2.000	0	0
+peer-cold	70.710	72.950	1.980	65.650	2.000	0	0
