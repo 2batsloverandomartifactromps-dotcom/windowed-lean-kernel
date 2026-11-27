@@ -22,6 +22,47 @@ index e206df5542bafbe728c82539b4ab50b45eae68a2..c8e59c70bc06d7dfe6bdbddddeededed
    resTerm (instLevelParamsXP ks us none e hcut)
  
  /-! ## Constant substitution (task #497)
+diff --git a/ConLeche/Cached/StateC.lean b/ConLeche/Cached/StateC.lean
+index afd3806fc5da658ba96479808bd6a1bd850e7bcd..bbed77a36e27201a79fcb5c643aa0f9aec954e9d 100644
+--- a/ConLeche/Cached/StateC.lean
++++ b/ConLeche/Cached/StateC.lean
+@@ -609,17 +609,9 @@ def constsResolveFXP (fe : @& FEnv) (memo : Expr.MemoB0 (constsResolveFP fe))
+     (e : @& Expr) : Squash (Expr.ResB0 (constsResolveFP fe) e) :=
+   match e with
+   | .bvar .. | .sort .. => Squash.mk (⟨true, by rw [constsResolveFP]⟩, memo)
+-  | .lit (.natVal _) .. =>
+-    Squash.mk (⟨(fe.find? natName).isSome && (fe.find? natZeroName).isSome &&
+-      (fe.find? natSuccName).isSome, by rw [constsResolveFP]⟩, memo)
+-  | .lit (.strVal _) .. =>
+-    Squash.mk (⟨(fe.find? natName).isSome && (fe.find? natZeroName).isSome &&
+-      (fe.find? natSuccName).isSome && (fe.find? stringName).isSome &&
+-      (fe.find? stringOfListName).isSome &&
+-      (fe.find? listName).isSome && (fe.find? listNilName).isSome &&
+-      (fe.find? listConsName).isSome && (fe.find? charName).isSome &&
+-      (fe.find? charOfNatName).isSome, by rw [constsResolveFP]⟩, memo)
+-  | .const nm _ .. => Squash.mk (⟨(fe.find? nm).isSome, by rw [constsResolveFP]⟩, memo)
++  | .lit (.natVal _) .. => Squash.mk (⟨fe.natLit, fe.natLit_eq⟩, memo)
++  | .lit (.strVal _) .. => Squash.mk (⟨fe.strLit, fe.strLit_eq⟩, memo)
++  | .const nm _ .. => Squash.mk (⟨fe.contains nm, fe.contains_eq nm⟩, memo)
+   | .fvar _ ty .. =>
+     enterCRF fe ty memo (fun _ => constsResolveFXP fe memo ty) |>.lift fun (⟨rt, ht⟩, memo) =>
+     Squash.mk (⟨rt, by rw [constsResolveFP, ← ht]⟩, memo)
+@@ -656,12 +648,12 @@ def constsResolveFXP (fe : @& FEnv) (memo : Expr.MemoB0 (constsResolveFP fe))
+     | false, ht =>
+       Squash.mk (⟨false, by rw [constsResolveFP, ← ht]; simp⟩, memo)
+   | .proj sn _ sub .. =>
+-    if hfind : (fe.find? sn).isSome = true then
++    if hfind : fe.contains sn = true then
+       enterCRF fe sub memo (fun _ => constsResolveFXP fe memo sub) |>.lift
+         fun (⟨rs, hs⟩, memo) =>
+-      Squash.mk (⟨rs, by rw [constsResolveFP, ← hs, hfind, Bool.true_and]⟩, memo)
++      Squash.mk (⟨rs, by rw [constsResolveFP, ← hs, ← fe.contains_eq, hfind, Bool.true_and]⟩, memo)
+     else
+-      Squash.mk (⟨false, by rw [constsResolveFP]; simp [hfind]⟩, memo)
++      Squash.mk (⟨false, by rw [constsResolveFP]; simp [← fe.contains_eq, hfind]⟩, memo)
+ 
+ /-- The cached `Expr.constsResolveF fe` (one memoized DAG walk). -/
+ def constsResolveFC (fe : FEnv) (e : Expr) : Bool :=
 diff --git a/ConLeche/Cached/StreamIndex.lean b/ConLeche/Cached/StreamIndex.lean
 index 681c2fc3adf3fe5713a7c81621f5958f274763e3..53e98c7cc88a9340c5aead32cb68e158847d75e8 100644
 --- a/ConLeche/Cached/StreamIndex.lean
