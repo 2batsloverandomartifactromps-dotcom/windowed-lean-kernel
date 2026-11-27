@@ -144,10 +144,65 @@ private structure ParserCheckpoint where
   line : Nat
   tables : InputTables
 
+namespace WindowKernel
+
+/-- Keep the shape of a symbol table at the anchor without sharing its dense array. -/
+structure SymbolCheckpoint (α : Type) where
+  denseSize : Nat
+  sparse : Std.HashMap Nat α
+
+def SymbolCheckpoint.capture (table : @& IdTable α) : SymbolCheckpoint α :=
+  ⟨table.dense.size, table.sparse⟩
+
+def SymbolCheckpoint.restore (checkpoint : SymbolCheckpoint α) (table : IdTable α) : IdTable α :=
+  ⟨table.dense.shrink checkpoint.denseSize, checkpoint.sparse⟩
+
+theorem SymbolCheckpoint.restore_capture (table : IdTable α) :
+    (SymbolCheckpoint.capture table).restore table = table := by
+  cases table
+  simp [capture, restore]
+
+theorem SymbolCheckpoint.restore_insert (checkpoint : SymbolCheckpoint α) (table : IdTable α)
+    (i : Nat) (value : α) (size : checkpoint.denseSize ≤ table.dense.size)
+    (fresh : table.bound i = false) :
+    checkpoint.restore (table.insert i value) = checkpoint.restore table := by
+  unfold IdTable.insert
+  split
+  · simp [restore, Array.extract_push_of_le size]
+  · split
+    · rename_i inside
+      simp [IdTable.bound, inside] at fresh
+    · rfl
+
+end WindowKernel
+
+private structure ParserBoundary where
+  line : Nat
+  base : Nat
+  carried : LiveRoots
+  names : SymbolCheckpoint Name
+  levels : SymbolCheckpoint Level
+
+private def ParserBoundary.capture (line : Nat) (tables : @& InputTables) : ParserBoundary :=
+  ⟨line, tables.base, tables.carried, .capture tables.symbols.names, .capture tables.symbols.levels⟩
+
+private def ParserBoundary.restore (boundary : ParserBoundary) (symbols : StateD) :
+    ParserCheckpoint :=
+  let ⟨names, levels, exprs, decls⟩ := symbols
+  ⟨boundary.line, {
+    symbols := ⟨boundary.names.restore names, boundary.levels.restore levels, exprs, decls⟩
+    base := boundary.base
+    carried := boundary.carried }⟩
+
 private structure SolutionAnchor where
   windows : Nat
   cert : Certified
   parser : Option ParserCheckpoint
+
+private structure PendingAnchor where
+  windows : Nat
+  cert : Certified
+  parser : Option ParserBoundary
 
 private structure CheckedSolution where
   finished : Finished
@@ -167,11 +222,12 @@ private def checkSolution (h : IO.FS.Handle) (readPlan : Nat → IO ByteArray) (
   let keepParser := keep.any fun anchor =>
     anchor > 0 && (total ≤ anchor + 1 || !WindowInputs.canReparse sizes anchor)
   let startAt := if parser.isSome then skip else 0
-  let mut kept :=
-    if keep == some startAt then
-      some ⟨startAt, initialCert, if keepParser then parser else none⟩
-    else none
   let ⟨initialLine, initialTables⟩ := parser.getD ⟨0, {}⟩
+  let mut kept : Option PendingAnchor :=
+    if keep == some startAt then
+      let boundary := if keepParser then some (.capture initialLine initialTables) else none
+      some ⟨startAt, initialCert, boundary⟩
+    else none
   let mut st := initialTables
   let mut cert := initialCert
   let mut replayed := 0
@@ -205,14 +261,23 @@ private def checkSolution (h : IO.FS.Handle) (readPlan : Nat → IO ByteArray) (
     line := next
     w := w+1
     if keep == some w then
-      kept := some ⟨w, cert, if keepParser then some ⟨line, st⟩ else none⟩
+      kept := some ⟨w, cert, if keepParser then some (.capture line st) else none⟩
     if w == 1 || w % 25 == 0 || w == total then
       let progress := if w ≤ skip then s!"replayed {replayed}" else s!"checked {cert.count}"
       IO.eprintln s!"window {w}/{total}, {progress} declarations, {st.carried.size} carried expression IDs"
   if (← IO.getEnv "WINDOW_PROFILE") == some "1" then
     IO.eprintln s!"solution phase ms: read+retire={readMs} index+mark={prepareMs} check={checkMs}"
   unless (← h.read 1).isEmpty do throw (IO.userError "plan ends before the solution")
-  return ⟨cert.finish, kept⟩
+  -- Retirement has cleared the current expressions and declarations. Restore
+  -- the saved symbols by consuming the final arrays after checking the suffix.
+  let anchor := match kept with
+    | none => none
+    | some ⟨windows, cert, boundary⟩ =>
+      let parser := match boundary with
+        | none => none
+        | some boundary => some (boundary.restore st.symbols)
+      some ⟨windows, cert, parser⟩
+  return ⟨cert.finish, anchor⟩
 
 private def compareChallenge (s : Finished) (raw : Array Declaration) (persistent : Bool) :
     IO (PLift ((checkDeclsWith .verified pins limit raw (some s.env)).isOk = true)) := do

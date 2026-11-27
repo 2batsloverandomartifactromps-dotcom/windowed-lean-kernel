@@ -307,6 +307,42 @@ def test_checkpoint_changes(fixture):
         successful(send(fixture), anchor=1, reuse=0)
 
 
+def test_checkpoint_restores_symbol_tables(fixture):
+    prefix = encode(PREFIX + [
+        {"in": 9, "str": {"pre": 0, "str": "prefixSparseName"}},
+        {"il": 8, "succ": 0},
+    ])
+
+    def name(index, parent, text):
+        return {"in": index, "str": {"pre": parent, "str": text}}
+
+    def suffix(text):
+        return [name(5, 9, text), name(12, 5, "suffixSparseName"),
+                {"il": 1, "succ": 8}, {"il": 20, "max": [8, 1]}, theorem(2)]
+
+    def install(rows):
+        tail = encode(rows)
+        fixture.solution.write_bytes(prefix + tail)
+        (fixture.plan / "sizes").write_text(f"{len(prefix)}\n{len(tail)}\n")
+
+    with worker() as send:
+        install(suffix("original"))
+        initial = successful(send(fixture), anchor=1, reuse=0)
+        install(suffix("changed"))
+        resumed = successful(send(fixture), anchor=1, reuse=initial["count"] - 1)
+        agrees_with_fresh(fixture, resumed)
+        for row, diagnostic in [
+            (name(5, 12, "stale"), "undefined name index 12"),
+            ({"il": 1, "succ": 20}, "undefined level index 20"),
+            (name(9, 0, "rebinding"), "name index 9 is already bound"),
+            ({"il": 8, "succ": 0}, "level index 8 is already bound"),
+        ]:
+            install(suffix("original"))
+            successful(send(fixture, mode="full"), anchor=1, reuse=0)
+            install([row, theorem(2)])
+            rejects_like_fresh(fixture, send, diagnostic)
+
+
 def test_append_without_lf(fixture):
     without_lf = BASE[:-1]
     tail = encode([theorem(4, 7)])
@@ -369,7 +405,8 @@ def main():
     tests = [test_challenge_refresh_and_restart, test_challenge_receipt_requires_whole_solution_hit,
              test_challenge_receipt_size_limit, test_suffix_edit_append_and_error,
              test_prefix_invalidation, test_bad_inputs_and_plan_invalidation,
-             test_checkpoint_changes, test_append_without_lf, test_cli]
+             test_checkpoint_changes, test_checkpoint_restores_symbol_tables,
+             test_append_without_lf, test_cli]
     with TemporaryDirectory() as tmp:
         for test in tests:
             test(Fixture(Path(tmp) / test.__name__))
