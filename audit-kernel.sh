@@ -12,7 +12,8 @@ lake build WindowCheck
 roots=(WindowKernel.extend WindowKernel.checkPreparedIO WindowKernel.checkPreparedExtensionIO
        WindowKernel.Extension.acceptsAppend WindowKernel.Certified.acceptsPrefix
        WindowKernel.accepted WindowKernel.challenge_model verifyBytes verifyResidentBytes
-       ConLeche.Expr.instLevelParams_spec WindowKernel.scanCanonicalApp_eq WindowKernel.consume_recentApp)
+       ConLeche.Expr.instLevelParams_spec WindowKernel.scanCanonicalApp_eq WindowKernel.consume_recentApp
+       WindowByteCompare.modelCompare_sound CachedReceipt.reuse CachedReceipt.reuse_some_iff)
 python3 - "$scratch/nanoda.json" "${roots[@]}" <<'PY'
 import json, sys
 from pathlib import Path
