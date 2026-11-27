@@ -110,7 +110,16 @@ private def spend (remaining : Nat) : List Cell → Option Nat
 termination_by remaining
 decreasing_by dsimp [words] at _h ⊢; omega
 
-private def entryWords : Nat := 250000
+/-- Estimated machine words retained by graph memos. Defaults keep the
+resident budget small. An explicit total can also admit one larger module. -/
+structure CacheBudget where
+  totalWords : Nat := 2000000
+  entryWords : Nat := 250000
+
+def CacheBudget.ofTotal (words : Nat) : CacheBudget := ⟨words, words⟩
+
+private def CacheBudget.entryLimit (budget : CacheBudget) : Nat :=
+  min budget.entryWords budget.totalWords
 
 private def spendArray (remaining : Nat) (ds : Array Declaration) : Option Nat :=
   ds.foldlM (fun fuel d => spend fuel [.decl d]) remaining
@@ -134,13 +143,15 @@ structure Cache where
 def Cache.lookup (cache : Cache) (name : Name) : Option KernelMemo :=
   (cache.entries.find? (·.name == name)).map (·.memo)
 
-def Cache.remember (cache : Cache) (name : Name) (memo : KernelMemo) : Cache := Id.run do
+def Cache.remember (cache : Cache) (name : Name) (memo : KernelMemo)
+    (budget : CacheBudget := {}) : Cache := Id.run do
   let previous := cache.entries.filter (·.name != name)
-  let some weight := memo.admissionWeight entryWords | return ⟨previous⟩
-  let mut kept := #[⟨name, memo, weight⟩]
-  let mut total := weight
+  let weight := memo.admissionWeight budget.entryLimit
+  let mut kept := weight.toArray.map fun words => ⟨name, memo, words⟩
+  let mut total := weight.getD 0
   for entry in previous do
-    if kept.size == 64 || total + entry.weight > 2000000 then break
+    if entry.weight > budget.entryLimit then continue
+    if kept.size == 64 || total + entry.weight > budget.totalWords then break
     kept := kept.push entry
     total := total + entry.weight
   return ⟨kept.toList⟩
@@ -188,8 +199,8 @@ private def fillBounded {μ : Type → Type} [CheckerIO μ] (sp : Roots) (refs :
       | some remaining => fillBounded sp refs cache ds (acc.push d) remaining
 
 private def prepareBounded {μ : Type → Type} [CheckerIO μ] (sp : Roots) (m : Name)
-    (w : WorkerRead) : μ (Except CheckError (Option (Array Declaration))) :=
-  match spendArray (entryWords - 16) w.reach.ctx with
+    (w : WorkerRead) (budget : CacheBudget) : μ (Except CheckError (Option (Array Declaration))) :=
+  match spendArray (budget.entryLimit - 16) w.reach.ctx with
   | none => pure (.ok none)
   | some remaining =>
     fillBounded sp #[⟨m, w.home.frontier⟩] w.values w.own.toList #[] remaining
@@ -205,12 +216,12 @@ private def checkStreaming {μ : Type → Type} [CheckerIO μ] (sp : Roots) (m :
 /-- Modular checking with optional reuse of the own-record jobs. The complete
 worker read, including the current import/capture checks, precedes each lookup. -/
 def checkModuleG {μ : Type → Type} [CheckerIO μ] (rd : OleanReads μ) (sp : Roots)
-    (m : Name) (previous : Option KernelMemo := none) (jobs : Nat := 1) :
+    (m : Name) (previous : Option KernelMemo := none) (jobs : Nat := 1) (budget : CacheBudget := {}) :
     μ (CheckResult CheckedModule) := do
   match ← workerRead rd m .off 0 jobs with
   | .error error => return .error error
   | .ok w =>
-    match ← prepareBounded sp m w with
+    match ← prepareBounded sp m w budget with
     | .error error => return .error (error, 0)
     | .ok none => checkStreaming sp m w jobs
     | .ok (some own) =>
@@ -240,36 +251,38 @@ structure GraphResult where
   checked : Array Name := #[]
   reused : Array Name := #[]
 
-private def GraphResult.add (acc : GraphResult) (m : Name) (r : CheckedModule) : GraphResult :=
+private def GraphResult.add (acc : GraphResult) (m : Name) (r : CheckedModule)
+    (budget : CacheBudget) : GraphResult :=
   let acc := match r.memo with
     | none => acc
-    | some memo => { acc with cache := acc.cache.remember m memo }
+    | some memo => { acc with cache := acc.cache.remember m memo budget }
   if r.reused then { acc with reused := acc.reused.push m }
   else { acc with checked := acc.checked.push m }
 
 private def checkNodesG {μ : Type → Type} [CheckerIO μ] (rd : OleanReads μ) (sp : Roots)
-    (previous : Name → Option KernelMemo) (jobs : Nat) :
+    (previous : Name → Option KernelMemo) (jobs : Nat) (budget : CacheBudget) :
     List Graph.Node → GraphResult → μ (Except (Name × (CheckError × Nat)) GraphResult)
   | [], acc => pure (.ok acc)
   | node :: rest, acc => do
     let m := node.1
-    match ← checkModuleG rd sp m (previous m) jobs with
+    match ← checkModuleG rd sp m (previous m) jobs budget with
     | .error error => return .error (m, error)
-    | .ok r => checkNodesG rd sp previous jobs rest (acc.add m r)
+    | .ok r => checkNodesG rd sp previous jobs budget rest (acc.add m r budget)
 
 /-- Check every node of a freshly read graph with a bounded result cache. -/
 def checkAllG {μ : Type → Type} [CheckerIO μ] (rd : OleanReads μ) (sp : Roots)
-    (nodes : Array Graph.Node) (previous : Name → Option KernelMemo) (jobs : Nat := 1) :
+    (nodes : Array Graph.Node) (previous : Name → Option KernelMemo) (jobs : Nat := 1)
+    (budget : CacheBudget := {}) :
     μ (Except (Name × (CheckError × Nat)) GraphResult) :=
   let order := Graph.kahn (Graph.depsOf (Graph.indexOf nodes) nodes)
-  checkNodesG rd sp previous jobs (orderedNodes nodes order.toList) {}
+  checkNodesG rd sp previous jobs budget (orderedNodes nodes order.toList) {}
 
 private theorem checkNodesG_covers {rd : OleanReads ModelIO} {sp : Roots} {fs : FS}
-    {previous : Name → Option KernelMemo} {jobs : Nat} {todo : List Graph.Node}
+    {previous : Name → Option KernelMemo} {jobs : Nat} {budget : CacheBudget} {todo : List Graph.Node}
     {acc result : GraphResult} {hs hs' : HS}
-    (h : (checkNodesG rd sp previous jobs todo acc : ModelIO _) fs hs (.ok (.ok result)) hs') :
+    (h : (checkNodesG rd sp previous jobs budget todo acc : ModelIO _) fs hs (.ok (.ok result)) hs') :
     ∀ node ∈ todo, ∃ r,
-      ModelIO.CanGive (checkModuleG rd sp node.1 (previous node.1) jobs) fs (.ok r) := by
+      ModelIO.CanGive (checkModuleG rd sp node.1 (previous node.1) jobs budget) fs (.ok r) := by
   induction todo generalizing acc hs with
   | nil => simp
   | cons node rest ih =>
@@ -287,10 +300,10 @@ private theorem checkNodesG_covers {rd : OleanReads ModelIO} {sp : Roots} {fs : 
 every node of the actual graph, independently of the scheduling order. -/
 theorem checkAllG_covers {rd : OleanReads ModelIO} {sp : Roots} {fs : FS}
     {nodes : Array Graph.Node} {previous : Name → Option KernelMemo} {jobs : Nat}
-    {result : GraphResult}
-    (h : ModelIO.CanGive (checkAllG rd sp nodes previous jobs) fs (.ok result)) :
+    {result : GraphResult} {budget : CacheBudget}
+    (h : ModelIO.CanGive (checkAllG rd sp nodes previous jobs budget) fs (.ok result)) :
     ∀ n ∈ nodes.toList, ∃ r,
-      ModelIO.CanGive (checkModuleG rd sp n.1 (previous n.1) jobs) fs (.ok r) := by
+      ModelIO.CanGive (checkModuleG rd sp n.1 (previous n.1) jobs budget) fs (.ok r) := by
   obtain ⟨_, _, h⟩ := h
   intro node member
   exact checkNodesG_covers h node (orderedNodes_contains _ _ member)
@@ -365,11 +378,12 @@ private theorem KernelMemo.run (memo : KernelMemo)
   exact memo.ownJobs k hstart hk hk
 
 private theorem prepareBounded_ok {R : Roots} {fs : FS} {m : Name} {w : WorkerRead}
+    {budget : CacheBudget}
     {hs hs' : HS} {own : Array Declaration} (good : HomeGood R fs #[⟨m, w.home.frontier⟩])
     (cache : CacheOK R fs #[⟨m, w.home.frontier⟩] w.values)
-    (h : (prepareBounded R m w : ModelIO _) fs hs (.ok (.ok (some own))) hs') :
+    (h : (prepareBounded R m w budget : ModelIO _) fs hs (.ok (.ok (some own))) hs') :
     own.toList = w.own.toList.map (fillDecl (fillOf R fs #[⟨m, w.home.frontier⟩])) := by
-  cases hbudget : spendArray (entryWords - 16) w.reach.ctx with
+  cases hbudget : spendArray (budget.entryLimit - 16) w.reach.ctx with
   | none => simp [prepareBounded, hbudget, ModelIO.pure_iff] at h
   | some remaining =>
     simp only [prepareBounded, hbudget] at h
@@ -410,9 +424,10 @@ private theorem checkStreaming_accept {sp R : Roots} {fs : FS} {m : Name} {jobs 
 worker's full acceptance. A memo contributes only proofs for the exact current
 context and filled declarations, regardless of the snapshot on which it was built. -/
 theorem checkModuleG_accept {rd : OleanReads ModelIO} {sp R : Roots} {fs : FS} {m : Name}
-    {previous : Option KernelMemo} {jobs : Nat} {result : CheckedModule} {hs hs' : HS}
+    {previous : Option KernelMemo} {jobs : Nat} {budget : CacheBudget}
+    {result : CheckedModule} {hs hs' : HS}
     (hrd : OleanReads.Within fs fs rd sp) (hR : R.Ok fs) (hp : R.bare = sp)
-    (h : (checkModuleG rd R m previous jobs : ModelIO _) fs hs (.ok (.ok result)) hs') :
+    (h : (checkModuleG rd R m previous jobs budget : ModelIO _) fs hs (.ok (.ok result)) hs') :
     WorkerAccepted natOpPinSets sp fs m jobs := by
   simp only [checkModuleG, ModelIO.bind_ok] at h
   obtain ⟨worker, mid, hw, h⟩ := h
@@ -452,11 +467,11 @@ previous memo can originate on any snapshot, since the worker validates its
 exact current proof-bearing inputs before reuse. -/
 theorem graph_models (V : Type u) [SetTheory V] {sp resolved : Roots}
     {fs : FS} {r : Name} {graphJobs jobs : Nat} {nodes : Array Graph.Node}
-    {rd : OleanReads ModelIO} (hsp : sp.bare = sp)
+    {rd : OleanReads ModelIO} {budget : CacheBudget} (hsp : sp.bare = sp)
     (hreads : OleanReads.Within fs fs rd sp)
     (hgraph : ModelIO.CanGive (Graph.graphOf sp [r] graphJobs) fs (.ok (nodes, resolved)))
     (hworkers : ∀ m ∈ nodes.toList.map (·.1), ∃ previous result,
-      ModelIO.CanGive (checkModuleG rd resolved m previous jobs) fs (.ok result)) :
+      ModelIO.CanGive (checkModuleG rd resolved m previous jobs budget) fs (.ok result)) :
     ∃ model : Name → (Name → List Nat → V),
       (∀ m, InClosure sp fs #[r] m → IsModel V (model m) (moduleConstants sp fs m)) ∧
       (∀ m n m', InClosure sp fs #[r] m → Sees sp fs m n m' → model m n = model m' n) := by
@@ -474,9 +489,10 @@ the scheduler's order do not constrain the claim. -/
 theorem checkAllG_models (V : Type u) [SetTheory V] {sp resolved : Roots}
     {fs : FS} {r : Name} {graphJobs jobs : Nat} {nodes : Array Graph.Node}
     {rd : OleanReads ModelIO} {previous : Name → Option KernelMemo} {result : GraphResult}
+    {budget : CacheBudget}
     (hsp : sp.bare = sp) (hreads : OleanReads.Within fs fs rd sp)
     (hgraph : ModelIO.CanGive (Graph.graphOf sp [r] graphJobs) fs (.ok (nodes, resolved)))
-    (hwork : ModelIO.CanGive (checkAllG rd resolved nodes previous jobs) fs (.ok result)) :
+    (hwork : ModelIO.CanGive (checkAllG rd resolved nodes previous jobs budget) fs (.ok result)) :
     ∃ model : Name → (Name → List Nat → V),
       (∀ m, InClosure sp fs #[r] m → IsModel V (model m) (moduleConstants sp fs m)) ∧
       (∀ m n m', InClosure sp fs #[r] m → Sees sp fs m n m' → model m n = model m' n) := by
@@ -490,10 +506,11 @@ theorem checkAllG_models (V : Type u) [SetTheory V] {sp resolved : Roots}
 snapshot's roots, then check every module with those reads. -/
 theorem checkAllOfPath_models (V : Type u) [SetTheory V] {sp resolved : Roots}
     {fs : FS} {r : Name} {graphJobs jobs : Nat} {nodes : Array Graph.Node}
-    {previous : Name → Option KernelMemo} {result : GraphResult} (hsp : sp.bare = sp)
+    {previous : Name → Option KernelMemo} {result : GraphResult} {budget : CacheBudget}
+    (hsp : sp.bare = sp)
     (hgraph : ModelIO.CanGive (Graph.graphOf sp [r] graphJobs) fs (.ok (nodes, resolved)))
     (hwork : ModelIO.CanGive
-      (checkAllG (OleanReads.ofPath resolved) resolved nodes previous jobs) fs (.ok result)) :
+      (checkAllG (OleanReads.ofPath resolved) resolved nodes previous jobs budget) fs (.ok result)) :
     ∃ model : Name → (Name → List Nat → V),
       (∀ m, InClosure sp fs #[r] m → IsModel V (model m) (moduleConstants sp fs m)) ∧
       (∀ m n m', InClosure sp fs #[r] m → Sees sp fs m n m' → model m n = model m' n) := by

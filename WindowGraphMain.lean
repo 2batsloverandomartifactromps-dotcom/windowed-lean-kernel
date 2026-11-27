@@ -192,10 +192,11 @@ private def candidates (nodes : Array Graph.Node) (previous : Resident) (modules
   unless seen.size == nodes.size do throw (IO.userError "incomplete module graph order")
   return entries
 
-private def run (request : Request) (jobs : Nat) (budget : Option Nat) (directory : FilePath)
+private def run (request : Request) (jobs : Nat) (snapshotBudget : Option Nat)
+    (cacheBudget : WindowGraph.CacheBudget) (directory : FilePath)
     (previous : Option Resident) : IO (Lean.Json × Resident) := do
   IO.FS.createDir directory
-  let modules ← capture directory request budget
+  let modules ← capture directory request snapshotBudget
   let graph ← Graph.graphOf ({ path := [directory] } : Roots) [request.root] jobs
   let (nodes, roots) ← requireOk (graph.mapError fun e => s!"module graph: {e}")
   let old := previous.filter fun s => !request.full && s.searchPath == request.searchPath
@@ -204,7 +205,7 @@ private def run (request : Request) (jobs : Nat) (budget : Option Nat) (director
     | some earlier => candidates nodes earlier modules
   let stderr ← IO.getStderr
   let verdict ← IO.withStdout stderr <|
-    WindowGraph.checkAllG (OleanReads.ofPath roots) roots nodes (fun m => entries[m]?) jobs
+    WindowGraph.checkAllG (OleanReads.ofPath roots) roots nodes (fun m => entries[m]?) jobs cacheBudget
   let result ← requireOk (verdict.mapError fun e => s!"module {e.1}: {e.2.1}")
   let (packed, layout) ← pack nodes modules
   let reply := Lean.Json.mkObj [
@@ -216,7 +217,8 @@ private def run (request : Request) (jobs : Nat) (budget : Option Nat) (director
 private def remove (path : FilePath) : IO Unit := do
   if ← path.pathExists then IO.FS.removeDirAll path
 
-private def serve (session : FilePath) (jobs : Nat) (budget : Option Nat) : IO UInt32 := do
+private def serve (session : FilePath) (jobs : Nat) (snapshotBudget : Option Nat)
+    (cacheBudget : WindowGraph.CacheBudget) : IO UInt32 := do
   let input ← IO.getStdin
   let output ← IO.getStdout
   let mut resident : Option Resident := none
@@ -230,7 +232,7 @@ private def serve (session : FilePath) (jobs : Nat) (budget : Option Nat) : IO U
     resident := none
     let reply ← try
       let request ← IO.ofExcept (Request.parse line)
-      let (reply, current) ← run request jobs budget directory previous
+      let (reply, current) ← run request jobs snapshotBudget cacheBudget directory previous
       remove directory
       resident := some current
       pure reply
@@ -246,13 +248,19 @@ def main (args : List String) : IO UInt32 := do
     IO.eprintln "usage: window-graph --worker  # one JSON request per stdin line"
     return 2
   let jobs := max 1 (((← IO.getEnv "LEAN_NUM_THREADS").bind String.toNat?).getD 1)
-  let budget ← match ← IO.getEnv "WINDOW_GRAPH_SNAPSHOT_BYTES" with
+  let snapshotBudget ← match ← IO.getEnv "WINDOW_GRAPH_SNAPSHOT_BYTES" with
     | none => pure none
     | some raw =>
       match raw.toNat? with
       | some cap => pure (some cap)
       | none => throw (IO.userError "WINDOW_GRAPH_SNAPSHOT_BYTES must be an integer")
-  IO.FS.withTempDir (serve · jobs budget)
+  let cacheBudget ← match ← IO.getEnv "WINDOW_GRAPH_CACHE_WORDS" with
+    | none => pure ({} : WindowGraph.CacheBudget)
+    | some raw =>
+      let some cap := raw.toNat? | throw (IO.userError "WINDOW_GRAPH_CACHE_WORDS must be a positive integer")
+      if cap == 0 then throw (IO.userError "WINDOW_GRAPH_CACHE_WORDS must be a positive integer")
+      pure (WindowGraph.CacheBudget.ofTotal cap)
+  IO.FS.withTempDir (serve · jobs snapshotBudget cacheBudget)
 
 end WindowGraphMain
 

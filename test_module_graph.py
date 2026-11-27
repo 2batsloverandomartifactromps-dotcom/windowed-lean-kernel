@@ -147,6 +147,9 @@ def main():
             verify(restarted([root]), smaller, set())
         with worker({"WINDOW_GRAPH_SNAPSHOT_BYTES": "1"}) as limited:
             rejected(limited([root]), "module snapshot byte budget exceeded")
+        with worker({"WINDOW_GRAPH_CACHE_WORDS": "1"}) as streamed:
+            verify(streamed([root]), smaller, set())
+            verify(streamed([root]), smaller, set())
     print("module graph verified fresh checks, sibling reuse, and invalidation")
 
 
