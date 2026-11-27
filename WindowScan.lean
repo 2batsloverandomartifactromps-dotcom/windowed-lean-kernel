@@ -540,4 +540,15 @@ def scanCanonicalApp (b : @& ByteArray) (p : USize) : CanonicalApp b p := Id.run
                   (canonicalApp_sound rs hs ha hea hva rn hn hf hef hvf rd hd hi hei hvi he)
   return .fallback
 
+/-- Selecting the canonical result when available yields exactly the general
+scanner's result, including the record and its position after the newline. -/
+theorem scanCanonicalApp_eq (b : ByteArray) (p : USize) :
+    (match scanCanonicalApp b p with
+      | .fallback => scanLineFwd b p
+      | .found id fn arg next _ => .ok (.expr id (.app fn arg)) next) =
+      scanLineFwd b p := by
+  cases scanCanonicalApp b p with
+  | fallback => rfl
+  | found _ _ _ _ sound => exact sound.symm
+
 end WindowKernel

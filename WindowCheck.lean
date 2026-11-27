@@ -51,7 +51,7 @@ private def consume (s : InputTables) (r : LineRec) : Except String InputTables 
     (hf : fn - base < recent.size) (ha : arg - base < recent.size) : Array Expr :=
   recent.push (Expr.mkApp recent[fn - base] recent[arg - base])
 
-private theorem consume_recentApp (s : InputTables) (i fn arg : Nat)
+theorem WindowKernel.consume_recentApp (s : InputTables) (i fn arg : Nat)
     (hi : i = s.base + s.recent.size) (hfn : s.base ≤ fn) (harg : s.base ≤ arg)
     (hf : fn - s.base < s.recent.size) (ha : arg - s.base < s.recent.size) :
     consume s (.expr i (.app fn arg)) =

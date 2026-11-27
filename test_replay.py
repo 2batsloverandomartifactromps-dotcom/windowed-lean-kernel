@@ -124,7 +124,36 @@ def main():
             manifest.write("2\n")
         (plan / "1.plan").write_bytes(struct.pack("<I", 0))
         run(False, "type mismatch")
-    print("all eleven replay checks passed")
+
+        # Exercise application rows through the CLI, with explicit plans so
+        # malformed inputs reach the checker rather than the planner.
+        write(solution, proof)
+        before_app = solution.read_bytes()
+
+        def append_app(row, carried=None):
+            solution.write_bytes(before_app + row)
+            if carried is None:
+                (plan / "sizes").write_text(f"{len(before_app) + len(row)}\n")
+                (plan / "0.plan").write_bytes(struct.pack("<I", 0))
+            else:
+                (plan / "sizes").write_text(f"{len(before_app)}\n{len(row)}\n")
+                (plan / "0.plan").write_bytes(struct.pack("<" + "I" * (1 + len(carried)), 0, *carried))
+                (plan / "1.plan").write_bytes(struct.pack("<I", 0))
+
+        canonical = b'{"app":{"arg":1,"fn":0},"ie":7}\n'
+        append_app(canonical)
+        run(True, "justified axiom windowIdentity")
+        append_app(b' {"ie":7, "app":{"fn":0,"arg":1}}\r\n')
+        run(True, "justified axiom windowIdentity")
+        append_app(b'{"app":{"arg":01,"fn":0},"ie":7}\n')
+        run(False, "line 11: expected a decimal number")
+        append_app(b'{"app":{"arg":7,"fn":8},"ie":7}\n')
+        run(False, "line 11: undefined expression 8")
+        append_app(canonical, carried=(0, 1))
+        run(True, "justified axiom windowIdentity")
+        append_app(canonical, carried=(1,))
+        run(False, "line 11: evicted expression 0 is needed again")
+    print("all replay checks passed")
 
 
 if __name__ == "__main__":
