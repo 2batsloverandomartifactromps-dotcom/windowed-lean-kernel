@@ -7,29 +7,33 @@ if [[ -d .lake/toolchain/bin ]]; then
 fi
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
-
+python3 prepare-kernel.py
 lake build WindowCheck
-cat > "$scratch/nanoda.json" <<'EOF'
-{
-  "use_stdin": true,
-  "num_threads": 4,
-  "nat_extension": true,
-  "string_extension": true,
-  "permitted_axioms": ["propext", "Classical.choice", "Quot.sound"],
-  "unpermitted_axiom_hard_error": true,
-  "pp_declars": ["WindowKernel.extend", "WindowKernel.checkPreparedIO", "WindowKernel.Extension.acceptsAppend", "WindowKernel.Certified.acceptsPrefix", "WindowKernel.accepted", "WindowKernel.challenge_model", "verifyBytes"],
-  "pp_to_stdout": true,
-  "print_success_message": true
-}
-EOF
+roots=(WindowKernel.extend WindowKernel.checkPreparedIO WindowKernel.checkPreparedExtensionIO
+       WindowKernel.Extension.acceptsAppend WindowKernel.Certified.acceptsPrefix
+       WindowKernel.accepted WindowKernel.challenge_model verifyBytes verifyResidentBytes
+       ConLeche.Expr.instLevelParams_spec WindowKernel.scanCanonicalApp_eq WindowKernel.consume_recentApp)
+python3 - "$scratch/nanoda.json" "${roots[@]}" <<'PY'
+import json, sys
+from pathlib import Path
+Path(sys.argv[1]).write_text(json.dumps(dict(use_stdin=True, num_threads=4, nat_extension=True,
+    string_extension=True, permitted_axioms=["propext", "Classical.choice", "Quot.sound"],
+    unpermitted_axiom_hard_error=True, pp_declars=sys.argv[2:], pp_to_stdout=True,
+    print_success_message=True)))
+PY
 
-# Asking nanoda to print the declarations also checks that the export
-# actually contains them. A pretty-printer error alone returns exit status 0.
-lake env leanexport WindowCheck -- WindowKernel.extend WindowKernel.checkPreparedIO \
-    WindowKernel.Extension.acceptsAppend WindowKernel.Certified.acceptsPrefix \
-    WindowKernel.accepted WindowKernel.challenge_model verifyBytes |
+lake env leanexport WindowCheck -- "${roots[@]}" |
     lake env nanoda_bin "$scratch/nanoda.json" > "$scratch/audit.log"
-if ! tail -n 1 "$scratch/audit.log" | grep -Ex 'Checked [1-9][0-9]* declarations with no errors'; then
-    tail -n 8 "$scratch/audit.log" >&2
-    exit 1
-fi
+# The pretty printer alone can report a missing root with exit status zero.
+python3 - "$scratch/audit.log" "${roots[@]}" <<'PY'
+import re, sys
+from pathlib import Path
+output = Path(sys.argv[1]).read_text()
+for name in sys.argv[2:]:
+    if not re.search(r"^(?:def|theorem|opaque) " + re.escape(name) + r"(?=[\s.{:])", output, re.M):
+        sys.exit(f"missing independently checked declaration {name}")
+last = output.rstrip().splitlines()[-1]
+if not re.fullmatch(r"Checked [1-9][0-9]* declarations with no errors", last):
+    sys.exit(output[-2000:])
+print(last)
+PY

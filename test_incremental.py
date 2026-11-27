@@ -1,5 +1,6 @@
 """Differential tests for the window-check JSONL worker. Build retention first."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import json
 import os
@@ -282,10 +283,43 @@ def test_append_without_lf(fixture):
         agrees_with_fresh(fixture, valid, windows=2)
 
 
+def test_cli(fixture):
+    directory = fixture.plan.parent / "session"
+    command = [str(ROOT / "window-cache"), "--session-dir", str(directory)]
+    paths = [fixture.challenge, fixture.solution, fixture.plan]
+
+    def verify(*options, ok=True):
+        result = subprocess.run([*command, "verify", *options, *paths],
+                                capture_output=True, text=True, timeout=30)
+        assert (result.returncode == 0) == ok, (result.stdout, result.stderr)
+        if ok:
+            assert "justified axiom prefixIdentity" in result.stdout, result.stdout
+        return result
+
+    def stop():
+        subprocess.run([*command, "stop"], check=True, timeout=10)
+        assert not (directory / "socket").exists()
+
+    try:
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            results = [future.result() for future in [pool.submit(verify) for _ in range(3)]]
+        assert sum("reused 0 " in r.stderr for r in results) == 1
+        assert sum("checked 0," in r.stderr for r in results) == 2
+        assert "reused 0 " in verify("--full-refresh").stderr
+        fixture.claim(1, impossible=True)
+        assert "not justified" in verify(ok=False).stderr
+        fixture.claim(1)
+        assert "reused 0 " in verify().stderr
+        stop()
+        assert "reused 0 " in verify().stderr
+    finally:
+        stop()
+
+
 def main():
     tests = [test_challenge_refresh_and_restart, test_suffix_edit_append_and_error,
              test_prefix_invalidation, test_bad_inputs_and_plan_invalidation,
-             test_checkpoint_changes, test_append_without_lf]
+             test_checkpoint_changes, test_append_without_lf, test_cli]
     with TemporaryDirectory() as tmp:
         for test in tests:
             test(Fixture(Path(tmp) / test.__name__))

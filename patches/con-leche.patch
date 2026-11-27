@@ -1,0 +1,72 @@
+diff --git a/ConLeche/Cached/ExprOpsC.lean b/ConLeche/Cached/ExprOpsC.lean
+index e206df5542bafbe728c82539b4ab50b45eae68a2..c8e59c70bc06d7dfe6bdbddddeededed3f4ed1ff 100644
+--- a/ConLeche/Cached/ExprOpsC.lean
++++ b/ConLeche/Cached/ExprOpsC.lean
+@@ -1170,10 +1170,17 @@ def instLevelParamsXP (ks : @& List Name) (us : @& List Level)
+     enterLPP ks us sub memo (fun h => instLevelParamsXP ks us memo sub h) |>.lift fun (⟨s', hs⟩, memo) =>
+     Squash.mk (⟨mkProj sn i s', by rw [instLevelParamsP.eq_def, ite_eq_right hcut]; simp only [hs, mkProj]⟩, memo)
+ 
+-/-- The cached `Expr.instantiateLevelParams`: the cutoff, then the
+-walk. -/
++/-- Test for own-parameter substitution without building a list of parameters. -/
++def levelSubstIsIdentity : (@& List Name) → (@& List Level) → Bool
++  | [], [] => true
++  | k :: ks, .param n :: us => (k == n) && levelSubstIsIdentity ks us
++  | _, _ => false
++
++/-- The cached `Expr.instantiateLevelParams`: return the original term
++when it has no level parameters or the substitution is the identity. -/
+ def instLevelParams (ks : List Name) (us : List Level) (e : @& Expr) : Expr :=
+   if hcut : (!e.hasLP) = true then e else
++  if levelSubstIsIdentity ks us then e else
+   resTerm (instLevelParamsXP ks us none e hcut)
+ 
+ /-! ## Constant substitution (task #497)
+diff --git a/ConLeche/Verify/Cached/OpsC.lean b/ConLeche/Verify/Cached/OpsC.lean
+index f912d05cd3bc0c848b61ea6166c08e58985bc04b..41f4c332a84166fe4f2ac936d1ce9ef0089e1bd5 100644
+--- a/ConLeche/Verify/Cached/OpsC.lean
++++ b/ConLeche/Verify/Cached/OpsC.lean
+@@ -3,6 +3,7 @@ module
+ public import ConLeche.Cached.ExprOpsC
+ public import ConLeche.Verify.Cached.Erase
+ import ConLeche.Verify.InstList
++import ConLeche.Verify.InstLevels
+ import ConLeche.Verify.AbstractRange
+ import ConLeche.Verify.Subst
+ 
+@@ -907,14 +908,33 @@ theorem instLevelParamsP_spec {ks : List Name} {us : List Level} : ∀ (e : Expr
+       rw [mkProj_eq, ih]
+       rfl
+ 
++private theorem levels_eq_map_of_isIdentity {ks : List Name} {us : List Level}
++    (h : levelSubstIsIdentity ks us = true) : us = ks.map Level.param := by
++  induction ks generalizing us with
++  | nil =>
++    cases us with
++    | nil => rfl
++    | cons u us => simp [levelSubstIsIdentity] at h
++  | cons k ks ih =>
++    cases us with
++    | nil => simp [levelSubstIsIdentity] at h
++    | cons u us =>
++      cases u <;> simp [levelSubstIsIdentity] at h
++      case param n =>
++        rcases h with ⟨hk, hu⟩
++        simp [hk, ih hu]
++
+ theorem instLevelParams_spec {ks : List Name} {us : List Level} {e : Expr} :
+     (Expr.instLevelParams ks us e) = e.instantiateLevelParams ks us := by
+   rw [instLevelParams]
+   split
+   · rename_i hcut
+     exact (hasLP_false (by simpa using hcut)).symm
+-  · rw [Expr.resTerm_eq]
+-    exact instLevelParamsP_spec e
++  · split
++    · rename_i hidentity
++      rw [levels_eq_map_of_isIdentity hidentity, Expr.instantiateLevelParams_self]
++    · rw [Expr.resTerm_eq]
++      exact instLevelParamsP_spec e
+ 
+ /-- The executable projection-type instantiation is the spec's
+ (`ProjEntry.typeAt`), value for value — the two memoized walks each

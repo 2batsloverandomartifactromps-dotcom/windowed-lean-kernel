@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""Run independent CLI requests against one live, proof-carrying Lean worker."""
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import resource
+import socket
+import stat
+import subprocess
+import sys
+
+
+ROOT = Path(__file__).resolve().parent
+CHECKER = ROOT / ".lake/build/bin/window-check"
+REQUEST_LIMIT = 65536
+
+
+def default_directory():
+    project = hashlib.sha256(os.fsencode(ROOT)).hexdigest()[:16]
+    return Path("/var/tmp") / f"window-kernel-{os.getuid()}-{project}"
+
+
+def private_directory(path):
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise ValueError(f"session directory must be owner-only: {path}")
+
+
+def build_id():
+    # Restart a resident process after the local executable has been rebuilt.
+    info = CHECKER.stat()
+    return [info.st_dev, info.st_ino, info.st_size, info.st_ctime_ns]
+
+
+def line(value):
+    return (json.dumps(value, ensure_ascii=True) + "\n").encode()
+
+
+def remove_socket(path, inode):
+    try:
+        if path.lstat().st_ino == inode:
+            path.unlink()
+    except FileNotFoundError:
+        pass
+
+
+def connect(directory, start):
+    private_directory(directory)
+    address = directory / "socket"
+    with (directory / "start.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        sock = socket.socket(socket.AF_UNIX)
+        try:
+            sock.connect(str(address))
+            return sock
+        except (FileNotFoundError, ConnectionRefusedError):
+            sock.close()
+        if not start:
+            return None
+        if address.exists():
+            if not stat.S_ISSOCK(address.lstat().st_mode):
+                raise ValueError(f"unexpected file at socket path: {address}")
+            address.unlink()
+        with socket.socket(socket.AF_UNIX) as listener:
+            listener.bind(str(address))
+            listener.listen(32)
+            try:
+                subprocess.Popen([sys.executable, __file__, "--session-dir", str(directory),
+                                  "_serve", str(listener.fileno())], pass_fds=(listener.fileno(),),
+                                 start_new_session=True, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                sock = socket.socket(socket.AF_UNIX)
+                sock.connect(str(address))
+                return sock
+            except BaseException:
+                remove_socket(address, address.lstat().st_ino)
+                raise
+
+
+def stop_worker(worker):
+    if worker.stdin:
+        worker.stdin.close()
+    worker.wait()
+
+
+def serve(directory, fd):
+    idle = float(os.environ.get("WINDOW_CACHE_IDLE_SECONDS", "900"))
+    soft, hard = resource.getrlimit(resource.RLIMIT_STACK)
+    target = 256 * 1024**2
+    if soft != resource.RLIM_INFINITY and soft < target:
+        resource.setrlimit(resource.RLIMIT_STACK, (target if hard < 0 else min(hard, target), hard))
+    address = directory / "socket"
+    inode = address.lstat().st_ino
+    try:
+        with socket.socket(fileno=fd) as listener:
+            listener.settimeout(idle or None)
+            env = dict(os.environ, TMPDIR=str(directory))
+            env.setdefault("LEAN_STACK_SIZE_KB", "262144")
+            binary = build_id()
+            with subprocess.Popen([CHECKER, "--worker"], stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                  env=env) as worker:
+                try:
+                    while True:
+                        try:
+                            client, _ = listener.accept()
+                        except TimeoutError:
+                            break
+                        with client, client.makefile("rb") as reader:
+                            done = False
+                            try:
+                                request = json.loads(reader.readline(REQUEST_LIMIT + 1))
+                                if request.get("stop") or request.get("build") != binary:
+                                    remove_socket(address, inode)
+                                    stop_worker(worker)
+                                    done = True
+                                    reply = {"ok": True, "restart": not request.get("stop")}
+                                else:
+                                    worker.stdin.write(line(request["check"]))
+                                    worker.stdin.flush()
+                                    answer = worker.stdout.readline()
+                                    if not answer:
+                                        raise RuntimeError("the Lean worker exited during verification")
+                                    reply = json.loads(answer)
+                            except (OSError, ValueError, KeyError, RuntimeError) as error:
+                                reply = {"ok": False, "message": str(error)}
+                                done = worker.poll() is not None
+                            try:
+                                client.sendall(line(reply))
+                            except OSError:
+                                pass
+                            if done:
+                                break
+                finally:
+                    if worker.poll() is None:
+                        stop_worker(worker)
+    finally:
+        remove_socket(address, inode)
+
+
+def request(directory, data):
+    stopping = data.get("stop", False)
+    for _ in range(3):
+        sock = connect(directory, not stopping)
+        if sock is None:
+            return {"ok": True}
+        with sock, sock.makefile("rb") as reader:
+            sock.sendall(line(data))
+            buf = reader.readline()
+        if not buf:
+            raise RuntimeError("the checker service closed the connection")
+        response = json.loads(buf)
+        if not response.get("restart"):
+            return response
+    raise RuntimeError("the checker executable changed repeatedly")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--session-dir", type=Path, default=default_directory(),
+                        help="private directory for the socket and disk snapshots")
+    cmds = parser.add_subparsers(dest="command", required=True, metavar="{verify,stop}")
+    verify = cmds.add_parser("verify", help="start or reuse a worker and verify a challenge")
+    verify.add_argument("--full-refresh", action="store_true", help="check every declaration")
+    verify.add_argument("--checkpoint-windows", type=int, help="keep this many leading windows")
+    verify.add_argument("challenge", type=Path)
+    verify.add_argument("solution", type=Path)
+    verify.add_argument("plan", type=Path)
+    cmds.add_parser("stop", help="stop the worker and release its memory and snapshots")
+    cmds.add_parser("_serve").add_argument("fd", type=int)
+    args = parser.parse_args()
+    directory = args.session_dir.absolute()
+    if args.command == "_serve":
+        serve(directory, args.fd)
+        return 0
+    if args.command == "stop":
+        request(directory, {"stop": True})
+        return 0
+    if args.checkpoint_windows is not None and args.checkpoint_windows < 0:
+        parser.error("--checkpoint-windows must be nonnegative")
+    check = {key: str(getattr(args, key).absolute()) for key in ("challenge", "solution", "plan")}
+    check["mode"] = "full" if args.full_refresh else "auto"
+    if args.checkpoint_windows is not None:
+        check["windows"] = args.checkpoint_windows
+    reply = request(directory, {"build": build_id(), "check": check})
+    if not reply["ok"]:
+        print(reply["message"], file=sys.stderr)
+        return 1
+    print(f"accepted {reply['count']} solution declarations and {reply['challengeCount']} challenge declarations")
+    for name in reply["targets"]:
+        print(f"justified {name}")
+    print(f"reused {reply['reused']} solution declarations, checked {reply['count'] - reply['reused']}, "
+          f"checkpoint at window {reply['anchorWindows']}", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, RuntimeError, ValueError) as exc:
+        sys.exit(str(exc))

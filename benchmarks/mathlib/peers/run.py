@@ -25,7 +25,7 @@ def digest(path):
 
 
 def run_trial(kernel, binaries, proof, challenge_bytes, out, mode, cores, window_checker=None, window_workers=4,
-              challenge_count=0):
+              challenge_count=0, window_planner=None):
     out.mkdir()
     cap = "2G" if mode == "cold" else "20G"
     if mode == "cold":
@@ -46,7 +46,8 @@ def run_trial(kernel, binaries, proof, challenge_bytes, out, mode, cores, window
                 "-p", "MemorySwapMax=0", "-p", "OOMPolicy=continue", "-p", "LimitCORE=0",
                 "-p", "LimitSTACK=1073741824", "/usr/bin/taskset", "-c", cores, "/bin/bash",
                 HERE / "trial.sh", kernel, binaries, proof, scratch, out,
-                *([window_checker] if window_checker is not None else []),
+                *([window_checker or PROJECT / ".lake/build/bin/window-check"] if window_checker or window_planner else []),
+                *([window_planner] if window_planner else []),
             ], stdout=log, stderr=subprocess.STDOUT)
     with (out / "group.tsv").open() as f:
         group, = csv.DictReader(f, delimiter="\t")

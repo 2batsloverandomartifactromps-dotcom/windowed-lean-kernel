@@ -41,7 +41,7 @@ case "$kernel" in
         measure check "$bin/con-ron" --verified --jobs=4 "$input"
         ;;
     windowed)
-        measure plan "$project/retention" "$scratch/plan" 1048576 4194304 < "$input"
+        measure plan "${7:-$project/retention}" "$scratch/plan" 1048576 4194304 < "$input"
         WINDOW_PROFILE=1 measure check "${6:-$project/.lake/build/bin/window-check}" "$scratch/challenge.ndjson" "$input" "$scratch/plan"
         grep -Fxq "accepted 721845 solution declarations and ${WINDOW_BENCH_CLAIMS:-0} challenge declarations" "$out/checker.log"
         ;;

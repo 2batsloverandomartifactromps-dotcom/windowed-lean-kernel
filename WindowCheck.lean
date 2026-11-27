@@ -247,6 +247,10 @@ private def verifyFinishedBytesWith (cert : Finished) (bytes : ByteArray) (persi
 def verifyFinishedBytes (cert : Finished) (bytes : ByteArray) : IO (Receipt.{u} bytes) :=
   verifyFinishedBytesWith cert bytes true
 
+/-- The resident entry point checks the current challenge and releases its temporary index. -/
+def verifyResidentBytes (cert : Finished) (bytes : ByteArray) : IO (Receipt.{u} bytes) :=
+  verifyFinishedBytesWith cert bytes false
+
 def verifyBytes (cert : Certified) (bytes : ByteArray) : IO (Receipt.{u} bytes) :=
   verifyFinishedBytes cert.finish bytes
 
@@ -310,7 +314,7 @@ private def WorkerRequest.run (request : WorkerRequest) (workers : Nat)
     IO (Lean.Json × ResidentSolution) := do
   let (solution, reused) ← selectSolution request workers previous
   let cert := solution.checked.finished
-  let receipt ← verifyFinishedBytesWith.{0} cert (← IO.FS.readBinFile request.challenge) false
+  let receipt ← verifyResidentBytes.{0} cert (← IO.FS.readBinFile request.challenge)
   let anchorWindows := (solution.checked.anchor.map (·.windows)).getD 0
   return (Lean.Json.mkObj [
     ("ok", Lean.toJson true),
