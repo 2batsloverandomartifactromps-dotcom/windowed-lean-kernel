@@ -12,6 +12,8 @@ The November 27 build checked all **1,468,418 declarations** in the GRH solution
 
 Of 1,065,214,335 expression IDs, 35,609,075 crossed a window boundary. At the busiest boundary the parser retained 14,508,309 lookup entries. The plan used about 274 MiB of disk. GNU time measured 379 MiB peak RSS for the planner executable in a separate pass that produced byte-identical plans.
 
+The con-leche patch records this project's modifications to the pinned upstream sources. The upstream license accompanies the patch. The revision map connects the original IDs recorded in benchmark logs and reproduction commands to their public commits. [Upstream license](patches/LICENSE.con-leche) · [Benchmark revision map](benchmarks/revisions.tsv)
+
 ## Reproduce
 
 In this workspace the pinned compiler is available with `export PATH="$PWD/.lake/toolchain/bin:$PATH"`. The built checker and planner can replay the proof directly.

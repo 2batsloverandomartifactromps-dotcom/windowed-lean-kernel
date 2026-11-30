@@ -1,3 +1,7 @@
+Windowed Lean Kernel modifies the con-leche files identified in this patch.
+The original con-leche material is distributed under Apache License 2.0.
+See LICENSE.con-leche and the pinned revision in lake-manifest.json.
+
 diff --git a/ConLeche/Cached/CoreC.lean b/ConLeche/Cached/CoreC.lean
 index c4ec67fae3015e62240570d4721a2d2ad25a9b96..0c89cc3aca8405429ccb15fdc0c9cb445bb16fb4 100644
 --- a/ConLeche/Cached/CoreC.lean
